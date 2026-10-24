@@ -1,0 +1,75 @@
+# Cariye satış ve stok düşümü
+
+**Satışlar → Yeni satış → Vade tarihi (isteğe bağlı)** ile satışın vadesini belirleyin. **Vade takibi** ekranı kalan borcu bulunan satışları tarihlerine göre listeler; tahsilat/iade sonrası tutar güncellenir. [Kurallar ve kullanım](vade-takibi.md).
+
+**Satışlar → Yeni satış → Barkod** ile ürünü elle/okuyucuyla veya kamera üzerinden bulup ekleyebilirsiniz. Tekrar okutma mevcut tek satırın miktarını artırır ve fiyatını korur. Okutma satış kaydetmez; **Satışı kaydet** ile onaylanır. [Barkod kullanımı](barkod.md).
+
+İşletme sahibi çok satırlı satış kaydedebilir. Satış, negatif stok hareketi, pozitif müşteri borcu ve `SalePosted.v1` outbox olayı aynı PostgreSQL transaction’ında oluşur. Satış tüm tutarı borç kaydeder; satış detayından kısmi/tam tahsilat alınabilir. Satış detayından [kısmi/tam iade](satis-iadesi.md) yapılabilir. İskonto, anonim müşteri ve resmi fatura sonraki kapsamdır. [Tahsilat rehberi](tahsilat.md). Çalışan stok miktarını okuyabilir; satış yazma/okuma ve cari borç ekranları şu aşamada işletme sahibine açıktır.
+
+## Arayüzden deneme
+
+```sh
+python3 scripts/dev-db.py start
+python3 scripts/dev-db.py migrate
+python3 scripts/dev-db.py run-api
+```
+
+1. [http://localhost:5289](http://localhost:5289) adresinde işletmeni seç. Ürünün stok türünde, carinin müşteri türünde olması gerekir.
+2. Gerekirse **Mal girişleri** ile 10 adet stok ekle.
+3. **Satışlar → Yeni satış** aç. Müşteri ve ürünü seç; satış fiyatı/KDV ürün kartından gelir ve bu satış için değiştirilebilir. Ürün kartı fiyatı değişmez.
+4. **2 adet, 120 TL, %20 KDV dahil** girip kaydet: satış toplamı **240 TL**, stok **8 adet** olur (başlangıçta 10 adet varsa).
+5. **Cariler → Detay** içinde **Satışlardan kalan müşteri borcu** 240 TL görünür (başka satış yoksa). Tahsilat kaydedilmediyse borcun tamamı kalır. Detaydan 100 TL tahsilat alınca kalan 140 TL olur.
+6. Mevcut stoğu aşan satış reddedilir; satış/borç/stok kaydı oluşmaz. Miktarı düzeltip yeniden kaydedebilirsin.
+
+Hizmet satırları satılabilir; stoktan düşmez ve stok maliyeti sıfırdır. Aynı ürün birkaç satırda bulunabilir; miktarlar birlikte kontrol edilir. Kesinleşmiş satış için düzenleme/silme yoktur.
+
+**Satışlar → Detay → Yazdır / PDF olarak kaydet** ile maliyet/kâr içermeyen müşteri özeti açılır. Tarayıcıdan yazdırılabilir veya PDF kaydedilebilir. [Satış özeti rehberi](satis-ozeti.md).
+
+Özet sayfasında PNG/PDF dosyası hazırlayıp indirin veya desteklenen telefonda paylaşın. **Satışlar → Detay → Paylaşım bağlantıları** ile süreli, giriş gerektirmeyen ve iptal edilebilir müşteri bağlantısı oluşturun. Dış erişim gerçek HTTPS yayını gerektirir. [Paylaşım rehberi](satis-paylasimi.md).
+
+Aynı cari müşteri ve tedarikçi olabiliyorsa alışlardan kalan borcunuz ile satışlardan kalan müşteri borcu **ayrı gösterilir**, otomatik mahsup yapılmaz. Hareketlerin işaretli toplamı net cari konumunu ifade eder; mahsup/birden fazla satışa toplu tahsilat dağıtımı ayrıca geliştirilecektir.
+
+## API
+
+Yol: `/api/v1/tenants/{tenantId}/sales`, aktif Owner üyeliği gerekir.
+
+- `GET ?limit=100`: son satışlar ve satırları; limit 1–100.
+- `GET /{id}`: mevcut işletmenin satış detayı veya 404.
+- `GET /customer-balances`: `{ partyId, receivable }` listesi, satış, bağlı tahsilat ve iade hareketlerinin işaretli toplamı; negatif tutar müşteriye geri ödenecek bakiyedir.
+- `POST`: cookie, güncel `X-CSRF-TOKEN` ve UUID `Idempotency-Key` başlığı gerekir.
+
+```json
+{
+  "customerId": "müşteri-uuid",
+  "operationDate": "2026-10-18",
+  "reference": "Tezgah satışı",
+  "lines": [
+    { "productId": "ürün-uuid", "quantity": 2, "unitPrice": 120,
+      "taxRate": 20, "priceMode": "TaxInclusive" }
+  ]
+}
+```
+
+İlk kayıt 201 ve Location döner. Aynı işletme/satış türünde aynı anahtar+içerik 200 ile aynı satış kaydını döndürür (tahsil edilen/kalan alanları güncel türetilir); stok tekrar düşmez. Farklı içerikte aynı anahtar 409 döner. Yetersiz stok 409 ve Problem Details içinde `code: "insufficient_stock"` döner; bu hata hiçbir kayıt oluşturmaz. Arayüz bu durumda formu düzeltmeye izin verir. Bağlantı/5xx belirsizliğinde anahtar ve gövde korunur; yeniden açma/aynı sekmeyi yenileme sonrası önceki istek güvenle tekrar denenir. İstek otomatik tekrarlanmaz.
+
+Miktar pozitif, en fazla 1.000.000; fiyat 0–1.000.000.000; ikisi en fazla dört ondalıktır. KDV 0–100 ve en fazla iki ondalıktır. Satır sayısı 1–100, işlem tarihi 2000–2100 arasındadır. Aktif müşteri/ürün ve aynı işletmeye ait kimlikler zorunludur. İstemci maliyet gönderemez; sözleşme dışı alanlar reddedilir. Yanıtlarda maliyet yoktur.
+
+## Stok, maliyet ve tutarlılık
+
+- Alış ve satış ortak işletme kilidi altında işlenir. Stok, hareketlerdeki miktar toplamıdır. Satış negatif miktar/negatif maliyet, mal girişi pozitif miktar/pozitif maliyet yazar. Eksi stok engellenir; iki eşzamanlı satış son birimi birlikte tüketemez.
+- Maliyet, kayıt sırasındaki mevcut KDV hariç stok değeri / miktarıyla hesaplanır. Satırdaki birim maliyet 8 ondalık, tahsis edilen toplam maliyet 2 ondalık olarak saklanır. Kısmi çıkış AwayFromZero ile yuvarlanır; son çıkış kalan değerin tamamını tüketir. Toplam maliyet tahsisi esastır; birim maliyetin gösterim hassasiyetinden yeniden hesaplanmaz.
+- Yeni alış, kalan stok miktarı/değeri üzerinden hareketli ortalamayı değiştirir. Önceki satışın maliyetini değiştirmez. İşlem tarihi geçmişe verilirse maliyet yine kayıt sırasına göre hesaplanır; geçmiş dönem maliyetleri geriye doğru yeniden hesaplanmaz.
+- Fiyat/KDV hesabı TRY, satır bazında 2 ondalık ve AwayFromZero politikasını kullanır. Belge toplamları satır toplamlarıdır.
+- Ürün adı/kodu/birimi/türü, fiyat/KDV, müşteri adı/kodu ve maliyet anlık görüntüleri saklanır. Kartın sonraki değişikliği belgeyi değiştirmez.
+- `ST-yıl-sıra` numarası işletme/yıl kapsamında kilit altında tahsis edilir. Başarısız transaction numara tüketmez. Belge/satır/hareket/outbox değiştirilemez veya silinemez; düzeltme için bağlantılı ters belge geliştirilecektir.
+- Outbox olayı atomik saklanır; arka plan dağıtıcısı henüz yoktur. Ürün/cari seçicileri ilk 100 kart, satış listesi son 100 kayıtla sınırlıdır.
+
+## Doğrulama
+
+```sh
+python3 scripts/dev-db.py test
+python3 scripts/dev-db.py check-model
+.local/browser-venv/bin/python scripts/browser/smoke-ui.py
+```
+
+Gerçek PostgreSQL testleri: 10 giriş → 2 satış → stok 8/borç 240, hareketli maliyet, tükenme küsuratı, aynı ürünün birden fazla satırda satılması, son birimin eşzamanlı satışı, eşzamanlı aynı anahtar, satın almayla ortak kilit, outbox hatası sonrası rollback, tarih/fiyat hassasiyeti, maliyet gizliliği, RLS/tenant/yetki ve CSRF. Chrome testi masaüstü/telefon formu, yetersiz stok düzeltmesi ve sunucu kaydından sonra kayıp yanıt/sayfa yenilemesi/aynı isteğin güvenli tekrarını kapsar.
