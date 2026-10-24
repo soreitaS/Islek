@@ -1,6 +1,454 @@
-@İşlek.Api_HostAddress = http://localhost:5289
+@financialAccountId = 11111111-1111-1111-1111-111111111111
+@host = http://localhost:5289
+@email = pilot@example.test
+# Kendi parolanızı yazın: en az 12 karakter, büyük/küçük harf ve rakam.
+@password = BURAYA_KENDI_PAROLANIZI_YAZIN
+# Aynı komutu tekrar denemek için anahtarı koruyun; yeni mal girişinde yeni UUID yazın.
+# Yeni satışta yeni UUID, aynı satış isteğinin tekrarında aynı anahtar kullanılır.
+# Aynı tahsilatı tekrar denemek için bu anahtarı koruyun.
+@refundKey = 1f0578f6-2326-4b70-8384-311c827fba19
+@returnKey = 3e3c468e-b58a-42c5-832e-f81504302958
+@reminderKey = 3a9fca3d-9313-4c75-8cab-22893c4281c0
+@dueDateKey = 8a3d0868-f382-42b3-a496-46745cf697c4
+@countKey = 33b62c66-93d5-48ea-bc63-ff6af26a1265
+@countedQuantity = 8
+@countReason = Fiziksel sayım farkı
+@supplierPaymentKey = 39109239-fce7-4f53-a24a-6842167ed33a
+@paymentKey = 12fe85ab-7bcb-42f2-bbbe-49442c2a88ef
+@saleKey = b9cec85d-687d-4091-9993-d9defa7a1fa7
+@receiptKey = 3a9bd112-a341-4aef-ae48-e7329bfb3436
+@employeeUserId = 00000000-0000-0000-0000-000000000000
 
-GET {{İşlek.Api_HostAddress}}/weatherforecast/
-Accept: application/json
+### Canlılık
+GET {{host}}/health/live
 
-###
+### PostgreSQL ve iki migration geçmişinin durumu
+GET {{host}}/health/ready
+
+### 1. CSRF: cookie'ler Rider HTTP Client tarafından korunur.
+GET {{host}}/api/v1/auth/csrf
+
+> {% client.global.set("csrfToken", response.body.requestToken); %}
+
+### 2. Kayıt (otomatik giriş yapmaz)
+POST {{host}}/api/v1/auth/register
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}",
+  "displayName": "Pilot kullanıcı"
+}
+
+### 3. Giriş
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+### 4. Girişten sonra CSRF token'ını yenileyin.
+GET {{host}}/api/v1/auth/csrf
+
+> {% client.global.set("csrfToken", response.body.requestToken); %}
+
+### Oturum sahibi
+GET {{host}}/api/v1/auth/me
+
+### 5. İşletme aç (Owner üyeliği aynı işlemde oluşur)
+POST {{host}}/api/v1/tenants
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{ "name": "Pilot işletme" }
+
+> {% client.global.set("tenantId", response.body.tenantId); %}
+
+### Aktif üyelik sahibi olunan işletmeler
+GET {{host}}/api/v1/tenants
+
+### 6. Ürün oluştur: Owner
+POST {{host}}/api/v1/tenants/{{tenantId}}/products
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "sku": "KILIF-01",
+  "name": "Telefon kılıfı",
+  "barcode": "8680000000001",
+  "unitPrice": 120,
+  "taxRate": 20,
+  "priceMode": "TaxInclusive"
+}
+
+> {% client.global.set("productId", response.body.id); %}
+
+### Ürün oku: Owner veya aktif Employee
+GET {{host}}/api/v1/tenants/{{tenantId}}/products?limit=50
+
+### Cari oluştur: Owner
+POST {{host}}/api/v1/tenants/{{tenantId}}/parties
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "code": "CARI-01",
+  "name": "Pilot tedarikçi",
+  "isCustomer": false,
+  "isSupplier": true
+}
+
+> {% client.global.set("supplierId", response.body.id); %}
+
+### Cari oku: Owner veya aktif Employee
+GET {{host}}/api/v1/tenants/{{tenantId}}/parties?limit=50
+
+### Üyelikler: yalnızca Owner
+GET {{host}}/api/v1/tenants/{{tenantId}}/memberships
+
+### Mevcut hesabı çalışan ekle: üstteki employeeUserId alanını düzenleyin.
+POST {{host}}/api/v1/tenants/{{tenantId}}/memberships
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{ "userId": "{{employeeUserId}}" }
+
+### KDV dahil 2 adet 120 TL: net 200, KDV 40, toplam 240 (satış kaydetmez)
+POST {{host}}/api/v1/sales/calculations/line
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "quantity": 2,
+  "unitPrice": 120,
+  "taxRate": 20,
+  "priceMode": "TaxInclusive"
+}
+
+### Mal girişi: 10 adet x 100 TL + %20 KDV = 1.200 TL tedarikçi borcu
+POST {{host}}/api/v1/tenants/{{tenantId}}/goods-receipts
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: {{receiptKey}}
+
+{
+  "supplierId": "{{supplierId}}",
+  "operationDate": "2026-10-18",
+  "reference": "IRS-001",
+  "lines": [
+    { "productId": "{{productId}}", "quantity": 10, "unitPrice": 100, "taxRate": 20, "priceMode": "TaxExclusive" }
+  ]
+}
+
+> {% client.global.set("receiptId", response.body.id); %}
+
+### Mal girişleri / borç: yalnızca Owner
+GET {{host}}/api/v1/tenants/{{tenantId}}/goods-receipts
+
+### Tedarikçiye borçlar
+GET {{host}}/api/v1/tenants/{{tenantId}}/goods-receipts/supplier-balances
+
+### Satış için müşteri oluştur
+POST {{host}}/api/v1/tenants/{{tenantId}}/parties
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{ "code": "MUSTERI-01", "name": "Pilot müşteri", "isCustomer": true, "isSupplier": false }
+
+> {% client.global.set("customerId", response.body.id); %}
+
+### Cariye satış: cari müşteri rolüne de sahip olmalıdır. Gerekiyorsa ayrı müşteri oluşturun.
+POST {{host}}/api/v1/tenants/{{tenantId}}/sales
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: {{saleKey}}
+
+{
+  "customerId": "{{customerId}}",
+  "operationDate": "2026-10-18",
+  "lines": [
+    { "productId": "{{productId}}", "quantity": 2, "unitPrice": 120, "taxRate": 20, "priceMode": "TaxInclusive" }
+  ]
+}
+
+> {% client.global.set("saleId", response.body.id); client.global.set("saleLineId", response.body.lines[0].id); %}
+
+### Satışlar / müşteri borcu: yalnızca Owner
+GET {{host}}/api/v1/tenants/{{tenantId}}/sales
+
+### Satışlardan kalan borçlar
+GET {{host}}/api/v1/tenants/{{tenantId}}/sales/customer-balances
+
+### 100 TL nakit tahsilat: kalan borç 140 TL, stok değişmez
+POST {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/payments
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: {{paymentKey}}
+
+{ "amount": 100, "method": "Cash", "accountId": "{{financialAccountId}}", "operationDate": "2026-10-19", "reference": "İlk ödeme" }
+
+### Tahsilat geçmişi ve kalan borç
+GET {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/payments
+
+### Müşteri ekstresi: satış + tahsilat, dönem bakiyeleri
+GET {{host}}/api/v1/tenants/{{tenantId}}/parties/{{customerId}}/statement?from=2026-10-18&to=2026-10-19&offset=0&limit=50
+
+### Tedarikçi ekstresi: mal girişleri ve net borç
+GET {{host}}/api/v1/tenants/{{tenantId}}/parties/{{supplierId}}/statement?offset=0&limit=50
+
+### Bir adet satış iadesi: 240 satış - 100 tahsilat - 120 iade = 20 TL kalan
+POST {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/returns
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: {{returnKey}}
+
+{ "operationDate": "2026-10-19", "reason": "Ambalaj hasarı", "lines": [{ "saleLineId": "{{saleLineId}}", "quantity": 1 }] }
+
+### İade geçmişi ve kalan iade miktarları
+GET {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/returns
+
+### Para iadesi için ürün iadesi sonrası geri ödenecek tutar oluşmalıdır; aşağıdaki tutarı mevcut alacağa göre girin.
+POST {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/refunds
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: {{refundKey}}
+
+{ "amount": 100, "method": "Bank", "accountId": "{{financialAccountId}}", "operationDate": "2026-10-19", "reference": "Havale ile geri ödendi" }
+
+### Geri ödeme geçmişi, net tahsilat ve geri ödenecek tutar
+GET {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/refunds
+
+### 500 TL tedarikçi ödemesi: 1.200 TL mal girişi borcu 700 TL kalır; stok değişmez.
+POST {{host}}/api/v1/tenants/{{tenantId}}/goods-receipts/{{receiptId}}/payments
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: {{supplierPaymentKey}}
+
+{ "amount": 500, "method": "Bank", "accountId": "{{financialAccountId}}", "operationDate": "2026-10-19", "reference": "İlk tedarikçi ödemesi" }
+
+### Tedarikçi ödeme geçmişi ve kalan borç
+GET {{host}}/api/v1/tenants/{{tenantId}}/goods-receipts/{{receiptId}}/payments
+
+### Ürünün giriş, satış ve iade hareketleri; dönem stoku ve güncel stok
+GET {{host}}/api/v1/tenants/{{tenantId}}/products/{{productId}}/stock-movements?from=2026-10-18&to=2026-10-19&offset=0&limit=50
+
+### Sayım öncesi güncel stok/revizyon: state mutlaka yeniden okunmalıdır.
+GET {{host}}/api/v1/tenants/{{tenantId}}/products/{{productId}}/stock-counts/state
+
+> {% client.global.set("countExpectedQuantity", response.body.systemQuantity); client.global.set("countExpectedRevision", response.body.expectedRevision); %}
+
+### Sayılan miktar: farkı değil toplam miktarı yazın. Tarih son stok işleminden önce olamaz.
+# Sıfır stoktan pozitif girişte initialUnitCost alanına KDV hariç maliyeti yazın.
+POST {{host}}/api/v1/tenants/{{tenantId}}/products/{{productId}}/stock-counts
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: {{countKey}}
+
+{ "expectedQuantity": {{countExpectedQuantity}}, "expectedRevision": {{countExpectedRevision}}, "countedQuantity": {{countedQuantity}}, "operationDate": "2026-10-19", "reason": "{{countReason}}", "initialUnitCost": null }
+
+### Güncel ürün sürümünü al
+GET {{host}}/api/v1/tenants/{{tenantId}}/products/{{productId}}
+
+> {% client.global.set("productVersion", response.body.version); %}
+
+### Minimum stok seviyesi: null ile azalma uyarısı kapatılır; sıfır stok uyarısı devam eder.
+PUT {{host}}/api/v1/tenants/{{tenantId}}/products/{{productId}}/stock-threshold
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{ "minimumStockQuantity": 5, "version": {{productVersion}} }
+
+### Tüm aktif stok ürünlerinden azalan ve tükenen stoklar
+GET {{host}}/api/v1/tenants/{{tenantId}}/products/stock-alerts?filter=All&offset=0&limit=50
+
+### Satış ve brüt kâr raporu (yalnızca işletme sahibi; tarihler dahil)
+GET {{host}}/api/v1/tenants/{{tenantId}}/reports/sales?from=2026-10-01&to=2026-10-31&offset=0&limit=50
+
+### Hesap açılışı (yalnızca işletme sahibi, anahtarı yalnızca yeni işlemde değiştirin)
+POST {{host}}/api/v1/tenants/{{tenantId}}/financial-accounts
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: f61200d4-8a52-4879-b933-59b0f321819b
+
+{ "code": "KASA-01", "name": "Mağaza kasası", "kind": "Cash", "openingDate": "2026-10-19", "openingBalance": 1250.50, "description": "Devir" }
+
+### Kasa ve banka hesapları
+GET {{host}}/api/v1/tenants/{{tenantId}}/financial-accounts?offset=0&limit=50
+
+### Hesaplar arası komisyonsuz transfer (yeni işlemde anahtarı değiştirin)
+POST {{host}}/api/v1/tenants/{{tenantId}}/account-transfers
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: 0fccd490-c3ec-4fc3-a6ae-4e7587f88704
+
+{ "sourceAccountId": "{{financialAccountId}}", "targetAccountId": "22222222-2222-2222-2222-222222222222", "amount": 100, "operationDate": "2026-10-19", "description": "Kasadan bankaya yatırılan" }
+
+### POS komisyon giderleri (yalnızca işletme sahibi)
+GET {{host}}/api/v1/tenants/{{tenantId}}/pos-commission-expenses?from=2026-10-01&to=2026-10-31&offset=0&limit=50
+
+### POS → banka aktarımında commissionAmount eklenebilir (hesap türlerini doğrulayın)
+# Örnek: amount = 1000, commissionAmount = 20 → netAmount = 980
+
+### Ödenmiş işletme gideri (kasa/banka seçin, yeni işlemde anahtarı değiştirin)
+POST {{host}}/api/v1/tenants/{{tenantId}}/business-expenses
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: 50d21ddc-b778-4eb6-9da6-211e5f651713
+
+{ "accountId": "{{financialAccountId}}", "category": "Rent", "amount": 5000, "operationDate": "2026-10-20", "description": "Ekim ayı mağaza kirası", "reference": "KIRA-2026-10" }
+
+### Tarih ve kategoriye göre işletme giderleri
+GET {{host}}/api/v1/tenants/{{tenantId}}/business-expenses?from=2026-10-01&to=2026-10-31&category=Rent&offset=0&limit=50
+
+### Dönemsel kârlılık (yalnızca işletme sahibi; tarihler dahil)
+GET {{host}}/api/v1/tenants/{{tenantId}}/reports/profitability?from=2026-10-01&to=2026-10-31
+
+### Mal girişinin satır kimlikleri ve iade sonrası kalan borç
+GET {{host}}/api/v1/tenants/{{tenantId}}/goods-receipts/{{receiptId}}
+
+### Tedarikçiye iade geçmişi ve satır bazında kalan miktarlar
+GET {{host}}/api/v1/tenants/{{tenantId}}/goods-receipts/{{receiptId}}/returns
+
+### Alış iadesi: receiptLineId alanına mal girişi lines[].id değerini girin
+POST {{host}}/api/v1/tenants/{{tenantId}}/goods-receipts/{{receiptId}}/returns
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: 0ad6e4b9-43a3-42c7-bd8d-a1d62d39207b
+
+{ "operationDate": "2026-10-20", "reason": "Kusurlu ürünler", "lines": [{ "receiptLineId": "11111111-1111-1111-1111-111111111111", "quantity": 2 }] }
+
+### Tedarikçiden geri alınacak tutar, kaynak tarih ve para iadesi geçmişi
+GET {{host}}/api/v1/tenants/{{tenantId}}/goods-receipts/{{receiptId}}/refunds
+
+### Tedarikçiden para iadesi: nakit kasa veya banka seçin; yeni işlemde anahtarı değiştirin
+POST {{host}}/api/v1/tenants/{{tenantId}}/goods-receipts/{{receiptId}}/refunds
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: 4e241811-254b-4bd2-ab48-8f8389423ded
+
+{ "amount": 100, "method": "Bank", "accountId": "{{financialAccountId}}", "operationDate": "2026-10-20", "reference": "Tedarikçi geri ödemesi" }
+
+### Müşteriye verilecek satış özeti (yalnızca işletme sahibi, maliyet/iç bilgiler içermez)
+GET {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/summary
+
+### Aynı özetin HTML yazdırma görünümü (tarayıcıda oturum açıkken açın)
+GET {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/summary/print
+
+### PNG dosyası; çok sayfalı belge için png yerine pdf kullanın
+GET {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/summary/file/png
+
+### Süreli müşteri bağlantıları (yalnızca işletme sahibi)
+GET {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/shares?offset=0&limit=50
+
+### Sabit müşteri özeti bağlantısı oluştur (1, 7 veya 30 gün; yeni işlemde anahtarı değiştirin)
+POST {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/shares
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: d1c711bd-0280-4967-9740-e6e7c8c08e48
+
+{ "days": 7 }
+
+### Bağlantıyı iptal et; id alanına oluşturma yanıtındaki link.id değerini girin
+DELETE {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/shares/11111111-1111-1111-1111-111111111111
+X-CSRF-TOKEN: {{csrfToken}}
+
+### Müşteri görünümü oturum istemez: oluşturma yanıtındaki link.path adresini açın.
+# Dışarıdan kullanılacak link.url için Sharing__PublicBaseUrl ve gerçek HTTPS yayını gerekir.
+
+### Çıkış: kullanıcının diğer oturumlarını da geçersiz kılar.
+POST {{host}}/api/v1/auth/logout
+X-CSRF-TOKEN: {{csrfToken}}
+
+### Geliştirme ortamında OpenAPI
+GET {{host}}/openapi/v1.json
+
+### Vade takibi (işletme sahibi; kalan borcu olan tüm satışlar)
+GET {{host}}/api/v1/tenants/{{tenantId}}/sales/receivables?filter=All&offset=0&limit=50
+
+### Geciken satışlar; diğer filtreler DueToday, Upcoming, Future ve Unscheduled
+GET {{host}}/api/v1/tenants/{{tenantId}}/sales/receivables?filter=Overdue&offset=0&limit=50
+
+### Yeni satış isteğine isteğe bağlı dueDate: "2026-11-01" alanını ekleyebilirsiniz.
+# Vade operationDate tarihinden önce olamaz. Boş veya eksik alan vadesiz satış oluşturur.
+# Idempotency-Key tekrarında dueDate dahil aynı içeriği koruyun.
+
+### Barkodla aktif ürünü tam eşleşmeyle bul (işletme sahibi; baştaki sıfırlar korunur)
+GET {{host}}/api/v1/tenants/{{tenantId}}/products/by-barcode?barcode=0000123
+
+### Mevcut ürüne barkod ata; id ve version alanlarını güncel ürün yanıtından alın
+PUT {{host}}/api/v1/tenants/{{tenantId}}/products/11111111-1111-1111-1111-111111111111/barcode
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{ "barcode": "0000123", "version": 123 }
+
+### Özel karakterli barkod örneği: +Ab/12?&=#
+GET {{host}}/api/v1/tenants/{{tenantId}}/products/by-barcode?barcode=%2BAb%2F12%3F%26%3D%23
+
+### Tüm ürün kartlarını CSV indir (işletme sahibi; ekran filtresinden bağımsız)
+GET {{host}}/api/v1/tenants/{{tenantId}}/card-exports/products
+Accept: text/csv
+
+### Tüm müşteri/tedarikçi kartlarını CSV indir
+GET {{host}}/api/v1/tenants/{{tenantId}}/card-exports/parties
+Accept: text/csv
+
+### Ürün CSV şablonu; cari için products yerine parties kullanın (işletme sahibi)
+GET {{host}}/api/v1/tenants/{{tenantId}}/card-imports/products/template
+
+### CSV önizleme: kart oluşturmaz; hatasız yanıtın token alanını sonraki isteğe kopyalayın
+POST {{host}}/api/v1/tenants/{{tenantId}}/card-imports/products/preview
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{ "csv": "Kod;Ad;Barkod;Birim;Tur;BirimFiyat;KdvOrani;FiyatTipi;MinimumStok\r\nCSV-001;Örnek ürün;;Adet;Stok;120,50;20;Dahil;5" }
+
+### Önizlemeyi onaylayıp aktar; aynı işlemi tekrarlarken token ve anahtarı koruyun
+POST {{host}}/api/v1/tenants/{{tenantId}}/card-imports/products/confirm
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: 8cb837af-58e2-4383-bb24-ac8d561de56f
+
+{ "token": "ONIZLEME_YANITINDAKI_TOKEN" }
+
+### Vade ve değişiklik geçmişi (işletme sahibi)
+GET {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/due-date
+
+### Vade ekle/değiştir; expectedRevision değerini önce GET ile alın.
+# Vadeyi kaldırmak için dueDate alanını null gönderin. UUID anahtarını aynı istek tekrarında koruyun.
+POST {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/due-date
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: {{dueDateKey}}
+
+{
+  "dueDate": "2026-11-01",
+  "expectedRevision": 0,
+  "reason": "Müşteriyle ödeme tarihi kararlaştırıldı"
+}
+
+### Güncel ödeme hatırlatması (okuma; bağlantı veya gönderim oluşturmaz)
+GET {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/reminder
+
+### Hatırlatma için güncel satış özeti bağlantısı (HTTPS yayın adresi gerekir)
+POST {{host}}/api/v1/tenants/{{tenantId}}/sales/{{saleId}}/reminder/link
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+Idempotency-Key: {{reminderKey}}
+
+{ "days": 7 }
+
+### Cari iletişim bilgileri (önce cari GET yanıtından güncel version alın)
+PUT {{host}}/api/v1/tenants/{{tenantId}}/parties/{{partyId}}/contact
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "phone": "+90 532 123 45 67",
+  "email": "musteri@example.test",
+  "version": 123
+}

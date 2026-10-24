@@ -1,0 +1,7 @@
+@zxing/browser 0.2.1
+https://github.com/zxing-js/browser
+Source archive: https://registry.npmjs.org/@zxing/browser/-/browser-0.2.1.tgz
+Archive SHA512 (base64): 92pVfVDUXbc15xu9vIEmhNyqIEASMEkDF92CwT6T+7sg2EHXJRktH9CQKoQSXe51UtbNsj+Fm09H/JBWHMs/Sw==
+Bundle SHA256: 066bc34edfcdd4a33f0964aeec967752a0dea1ccaf36e58e319ac9fcb5070f6a
+Unmodified prebuilt UMD bundle, served locally. MIT license; see zxing-browser.LICENSE.txt.
+Reproduce with: python3 scripts/vendor-barcode.py
