@@ -1,0 +1,140 @@
+@using System.Globalization
+@using Islek.Domain.Payments
+@using Islek.Domain.Sales
+@model Islek.Infrastructure.Sales.CustomerSaleSummary
+@{
+    Layout = null;
+    var fileExport = ViewData["FileExport"] is true;
+    var publicShare = ViewData["PublicShare"] is true;
+    var culture = CultureInfo.GetCultureInfo("tr-TR");
+    string Money(decimal value) => value.ToString("N2", culture) + " TL";
+    string Quantity(decimal value) => value.ToString("#,##0.####", culture);
+    string Price(decimal value) => value.ToString("#,##0.00##", culture) + " TL";
+    string Date(DateOnly value) => value.ToString("dd.MM.yyyy", culture);
+    string Method(PaymentMethod value) => value switch { PaymentMethod.Cash => "Nakit", PaymentMethod.Card => "Kart", PaymentMethod.Bank => "Banka", _ => "—" };
+    var preparedAt = TimeZoneInfo.ConvertTime(Model.PreparedAtUtc, TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul"));
+}
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, noarchive">
+    <title>@Model.Number · Satış özeti · @Model.BusinessName</title>
+    @if (!fileExport) {
+    <link rel="stylesheet" href="/assets/sale-summary.css">
+    <script type="module" src="/assets/sale-summary.js"></script>
+    }
+</head>
+<body>
+    @if (!fileExport) {
+    <nav class="print-toolbar" aria-label="Belge işlemleri">
+        @if (!publicShare) { <a href="/#sales">Uygulamaya dön</a> }
+        <button id="print-summary" type="button">Yazdır / PDF olarak kaydet</button>
+        <p>PDF için açılan yazdırma penceresinde PDF olarak kaydet seçeneğini kullanın. Tarayıcının üstbilgi ve altbilgisini kapatarak sayfa adresini çıktıdan kaldırabilirsiniz.</p>
+        @if (!publicShare) {
+            <div class="file-actions" data-export-base="@ViewData["ExportBase"]" data-whatsapp-phone="@ViewData["CustomerPhone"]">
+                <button type="button" data-prepare-file="png">Görsel (PNG) hazırla</button>
+                <button type="button" data-prepare-file="pdf">PDF dosyası hazırla</button>
+                <a id="download-summary" hidden>Dosyayı indir</a>
+                <button id="share-summary-file" type="button" hidden>WhatsApp / diğer uygulamalar</button>
+                <a id="open-summary-whatsapp" target="_blank" rel="noopener noreferrer" hidden>WhatsApp’ı aç</a>
+                <p id="file-status" role="status" aria-live="polite">Dosyayı hazırladıktan sonra paylaşım menüsünden WhatsApp’ı seçebilirsiniz.</p>
+            </div>
+        }
+    </nav>
+    }
+    <main class="sale-summary">
+        <header class="document-header">
+            <p class="business-name">@Model.BusinessName</p>
+            <h1>Satış özeti</h1>
+            <p class="document-notice">Satış özeti — resmî fatura değildir.</p>
+        </header>
+        <dl class="document-info">
+            <div><dt>Satış numarası</dt><dd>@Model.Number</dd></div>
+            <div><dt>Satış tarihi</dt><dd>@Date(Model.OperationDate)</dd></div>
+            @if (Model.DueDate.HasValue) { <div><dt>Vade tarihi</dt><dd>@Date(Model.DueDate.Value)</dd></div> }
+            <div><dt>Müşteri</dt><dd>@Model.CustomerName</dd></div>
+            <div><dt>Müşteri kodu</dt><dd>@Model.CustomerCode</dd></div>
+        </dl>
+        <section aria-labelledby="products-title">
+            <h2 id="products-title">Ürün ve hizmetler</h2>
+            <div class="table-wrap">
+                <table class="sale-lines">
+                    <thead><tr><th scope="col">Ürün / hizmet</th><th scope="col" class="numeric">Miktar</th><th scope="col" class="numeric">Birim fiyat</th><th scope="col" class="numeric">KDV</th><th scope="col" class="numeric">KDV dahil tutar</th></tr></thead>
+                    <tbody>
+                    @foreach (var line in Model.Lines)
+                    {
+                        <tr>
+                            <td><strong>@line.Name</strong><small>@line.Sku</small></td>
+                            <td class="numeric">@Quantity(line.Quantity) @line.Unit
+                                @if (line.ReturnedQuantity > 0) { <small>İade: @Quantity(line.ReturnedQuantity) @line.Unit</small> }
+                            </td>
+                            <td class="numeric">@Price(line.UnitPrice)<small>@(line.PriceMode == PriceMode.TaxInclusive ? "KDV dahil" : "KDV hariç")</small></td>
+                            <td class="numeric">%@Quantity(line.TaxRate)<small>@Money(line.TaxAmount)</small></td>
+                            <td class="numeric">@Money(line.TotalAmount)</td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        <section class="settlement" aria-labelledby="totals-title">
+            <h2 id="totals-title">Tutar ve ödeme durumu</h2>
+            <dl class="totals">
+                <div><dt>KDV hariç satış</dt><dd>@Money(Model.NetAmount)</dd></div>
+                <div><dt>KDV toplamı</dt><dd>@Money(Model.TaxAmount)</dd></div>
+                <div class="emphasis"><dt>Satış toplamı (KDV dahil)</dt><dd>@Money(Model.TotalAmount)</dd></div>
+                <div><dt>Ürün / hizmet iadesi</dt><dd>@Money(Model.ReturnedAmount)</dd></div>
+                <div><dt>İade sonrası satış tutarı</dt><dd>@Money(Model.AdjustedTotalAmount)</dd></div>
+                <div><dt>Tahsil edilen</dt><dd>@Money(Model.PaidAmount)</dd></div>
+                <div><dt>Müşteriye geri ödenen</dt><dd>@Money(Model.RefundedAmount)</dd></div>
+                <div><dt>Net tahsilat</dt><dd>@Money(Model.NetPaidAmount)</dd></div>
+                <div class="emphasis"><dt>Kalan borç</dt><dd data-summary-remaining>@Money(Model.RemainingAmount)</dd></div>
+                <div class="emphasis"><dt>Müşteriye geri ödenecek</dt><dd data-summary-refund-due>@Money(Model.RefundDueAmount)</dd></div>
+            </dl>
+        </section>
+        <section class="history" aria-labelledby="payments-title">
+            <h2 id="payments-title">Tahsilatlar</h2>
+            @if (Model.Payments.Count == 0) { <p>Henüz tahsilat kaydı yok.</p> }
+            else
+            {
+                <div class="table-wrap"><table><thead><tr><th scope="col">Belge</th><th scope="col">Tarih</th><th scope="col">Yöntem</th><th scope="col" class="numeric">Tutar</th></tr></thead><tbody>
+                @foreach (var payment in Model.Payments) { <tr><td>@payment.Number</td><td>@Date(payment.OperationDate)</td><td>@Method(payment.Method)</td><td class="numeric">@Money(payment.Amount)</td></tr> }
+                </tbody></table></div>
+            }
+        </section>
+        <section class="history" aria-labelledby="returns-title">
+            <h2 id="returns-title">Ürün / hizmet iadeleri</h2>
+            @if (Model.Returns.Count == 0) { <p>Henüz ürün / hizmet iadesi yok.</p> }
+            else
+            {
+                @foreach (var document in Model.Returns)
+                {
+                    <article class="return-document">
+                        <h3>@document.Number · @Date(document.OperationDate) · @Money(document.TotalAmount)</h3>
+                        <ul>
+                            @foreach (var line in document.Lines) { <li><span>@line.Sku · @line.Name — @Quantity(line.Quantity) @line.Unit</span><strong>@Money(line.TotalAmount)</strong></li> }
+                        </ul>
+                    </article>
+                }
+            }
+        </section>
+        <section class="history" aria-labelledby="refunds-title">
+            <h2 id="refunds-title">Müşteriye para iadeleri</h2>
+            @if (Model.Refunds.Count == 0) { <p>Henüz para iadesi kaydı yok.</p> }
+            else
+            {
+                <div class="table-wrap"><table><thead><tr><th scope="col">Belge</th><th scope="col">Tarih</th><th scope="col">Yöntem</th><th scope="col" class="numeric">Tutar</th></tr></thead><tbody>
+                @foreach (var refund in Model.Refunds) { <tr><td>@refund.Number</td><td>@Date(refund.OperationDate)</td><td>@Method(refund.Method)</td><td class="numeric">@Money(refund.Amount)</td></tr> }
+                </tbody></table></div>
+            }
+        </section>
+        <footer class="document-footer">
+            <p>Hazırlanma zamanı: @preparedAt.ToString("dd.MM.yyyy HH:mm", culture) (Türkiye saati).</p>
+            @if (publicShare) { <p>Paylaşılan sabit özet · Bağlantı geçerliliği: @ViewData["ShareExpires"]</p> }
+            <p>Bu özet yalnızca bu satışa aittir. Kayıtlı tahsilat ve iadeleri içerir; müşterinin diğer işlemlerini kapsamaz. Daha sonraki işlemler için özeti yeniden açın.</p>
+        </footer>
+    </main>
+</body>
+</html>
