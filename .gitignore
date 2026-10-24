@@ -3,3 +3,15 @@ obj/
 /packages/
 riderModule.iml
 /_ReSharper.Caches/
+.local/
+.env
+.env.*
+!.env.example
+TestResults/
+
+# Local Rider database settings and macOS files
+.idea/**/dataSources.xml
+.idea/**/dataSources.local.xml
+.idea/**/dataSources/
+.idea/**/workspace.xml
+.DS_Store

@@ -1,3 +1,6 @@
 <Solution>
   <Project Path="İşlek.Api/İşlek.Api.csproj" />
+  <Project Path="Islek.Domain/Islek.Domain.csproj" />
+  <Project Path="Islek.Tests/Islek.Tests.csproj" />
+  <Project Path="Islek.Infrastructure/Islek.Infrastructure.csproj" />
 </Solution>
