@@ -1,0 +1,5 @@
+# Merge this site into the server's Caddy configuration.
+# ISLEK_PUBLIC_HOST is the real DNS name, e.g. islek.example.com.
+{$ISLEK_PUBLIC_HOST} {
+    reverse_proxy 127.0.0.1:5080
+}

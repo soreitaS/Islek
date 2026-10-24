@@ -1,0 +1,22 @@
+[Unit]
+Description=Islek sales and accounting API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=islek
+Group=islek
+WorkingDirectory=/opt/islek/current/app
+EnvironmentFile=/etc/islek/islek.env
+ExecStart=/usr/bin/dotnet /opt/islek/current/app/İşlek.Api.dll
+Restart=on-failure
+RestartSec=5
+StateDirectory=islek
+StateDirectoryMode=0700
+UMask=0077
+KillSignal=SIGINT
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
