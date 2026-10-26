@@ -124,6 +124,16 @@ public sealed class StockMovement : PostedEntity
 
 public sealed class PartyMovement : PostedEntity
 {
+    public Guid? CollectionId { get; private set; }
+    public PartyMovement(Islek.Domain.Payments.CustomerCollection collection)
+    {
+        Id = Guid.NewGuid(); TenantId = collection.TenantId; CollectionId = collection.Id; PartyId = collection.CustomerId; Amount = -collection.Amount;
+    }
+    public Guid? OpeningBalanceId { get; private set; }
+    public PartyMovement(Islek.Domain.Parties.PartyOpeningBalance opening)
+    {
+        Id = Guid.NewGuid(); TenantId = opening.TenantId; OpeningBalanceId = opening.Id; PartyId = opening.PartyId; Amount = opening.MovementAmount;
+    }
     public Guid? PurchaseReturnId { get; private set; }
     public Guid? SupplierRefundId { get; private set; }
     public Guid? SupplierPaymentId { get; private set; }

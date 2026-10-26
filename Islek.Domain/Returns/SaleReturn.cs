@@ -5,7 +5,7 @@ using Islek.Domain.Sales;
 namespace Islek.Domain.Returns;
 
 public sealed record ReturnLineInput(Guid SaleLineId, decimal Quantity);
-public sealed record ReturnedLineAmounts(decimal Quantity, decimal NetAmount, decimal TaxAmount, decimal NetCost);
+public sealed record ReturnedLineAmounts(decimal Quantity, decimal NetAmount, decimal TaxAmount, decimal NetCost, decimal DiscountAmount = 0, decimal DiscountNetAmount = 0);
 
 public sealed class SaleReturn : PostedEntity
 {
@@ -59,6 +59,11 @@ public sealed class SaleReturnLine : PostedEntity
     public PriceMode PriceMode { get; private set; }
     public decimal UnitCost { get; private set; }
     public decimal NetCost { get; private set; }
+    public DiscountKind DiscountKind { get; private set; }
+    public decimal DiscountValue { get; private set; }
+    public decimal DiscountAmount { get; private set; }
+    public decimal DiscountNetAmount { get; private set; }
+    public string? DiscountReason { get; private set; }
     public decimal NetAmount { get; private set; }
     public decimal TaxAmount { get; private set; }
     public decimal TotalAmount { get; private set; }
@@ -74,6 +79,9 @@ public sealed class SaleReturnLine : PostedEntity
         // Allocate cumulatively from immutable original totals. The final return reverses every remaining cent.
         decimal Allocate(decimal total, decimal already) =>
             (previous.Quantity + quantity == original.Quantity ? total : decimal.Round(total * ((previous.Quantity + quantity) / original.Quantity), 2, MidpointRounding.AwayFromZero)) - already;
+        DiscountKind = original.DiscountKind; DiscountValue = original.DiscountValue; DiscountReason = original.DiscountReason;
+        DiscountAmount = Allocate(original.DiscountAmount, previous.DiscountAmount);
+        DiscountNetAmount = Allocate(original.DiscountNetAmount, previous.DiscountNetAmount);
         NetAmount = Allocate(original.NetAmount, previous.NetAmount); TaxAmount = Allocate(original.TaxAmount, previous.TaxAmount);
         NetCost = Allocate(original.NetCost, previous.NetCost); TotalAmount = NetAmount + TaxAmount;
     }

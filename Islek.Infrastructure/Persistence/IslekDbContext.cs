@@ -25,15 +25,20 @@ public sealed class IslekDbContext : DbContext
     public DbSet<PosCommissionExpense> PosCommissionExpenses => Set<PosCommissionExpense>();
     public DbSet<AccountTransfer> AccountTransfers => Set<AccountTransfer>();
     public DbSet<TransferOutboxEvent> TransferOutbox => Set<TransferOutboxEvent>();
+    public DbSet<CashCount> CashCounts => Set<CashCount>();
+    public DbSet<CashCountOutboxEvent> CashCountOutbox => Set<CashCountOutboxEvent>();
     public DbSet<FinancialAccount> FinancialAccounts => Set<FinancialAccount>();
     public DbSet<AccountMovement> AccountMovements => Set<AccountMovement>();
     public DbSet<AccountOutboxEvent> AccountOutbox => Set<AccountOutboxEvent>();
     public DbSet<Tenant> Tenants => Set<Tenant>();
     public DbSet<UserAccount> Users => Set<UserAccount>();
+    public DbSet<MembershipAccessChange> MembershipAccessChanges => Set<MembershipAccessChange>();
     public DbSet<TenantMembership> Memberships => Set<TenantMembership>();
     public DbSet<ProductCardChange> ProductCardChanges => Set<ProductCardChange>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<CardImport> CardImports => Set<CardImport>();
+    public DbSet<PartyOpeningBalance> PartyOpeningBalances => Set<PartyOpeningBalance>();
+    public DbSet<PartyOpeningOutboxEvent> PartyOpeningOutbox => Set<PartyOpeningOutboxEvent>();
     public DbSet<Party> Parties => Set<Party>();
     public DbSet<SaleReturn> SaleReturns => Set<SaleReturn>();
     public DbSet<SaleReturnLine> SaleReturnLines => Set<SaleReturnLine>();
@@ -44,6 +49,9 @@ public sealed class IslekDbContext : DbContext
     public DbSet<SupplierPaymentOutboxEvent> SupplierPaymentOutbox => Set<SupplierPaymentOutboxEvent>();
     public DbSet<SaleRefund> SaleRefunds => Set<SaleRefund>();
     public DbSet<RefundOutboxEvent> RefundOutbox => Set<RefundOutboxEvent>();
+    public DbSet<CustomerCollection> CustomerCollections => Set<CustomerCollection>();
+    public DbSet<CollectionAllocation> CollectionAllocations => Set<CollectionAllocation>();
+    public DbSet<CollectionOutboxEvent> CollectionOutbox => Set<CollectionOutboxEvent>();
     public DbSet<SalePayment> SalePayments => Set<SalePayment>();
     public DbSet<PaymentOutboxEvent> PaymentOutbox => Set<PaymentOutboxEvent>();
     public DbSet<SaleShareLink> SaleShareLinks => Set<SaleShareLink>();
@@ -82,6 +90,8 @@ public sealed class IslekDbContext : DbContext
         modelBuilder.Entity<PosCommissionExpense>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<AccountTransfer>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<TransferOutboxEvent>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<CashCount>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<CashCountOutboxEvent>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<FinancialAccount>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<AccountMovement>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<AccountOutboxEvent>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
@@ -96,6 +106,9 @@ public sealed class IslekDbContext : DbContext
         modelBuilder.Entity<SaleReturn>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<SaleReturnLine>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<ReturnOutboxEvent>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<CustomerCollection>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<CollectionAllocation>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<CollectionOutboxEvent>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<SalePayment>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<PaymentOutboxEvent>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<SaleShareLink>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
@@ -109,9 +122,12 @@ public sealed class IslekDbContext : DbContext
         modelBuilder.Entity<PartyMovement>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<ReceiptOutboxEvent>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<Tenant>().HasQueryFilter(x => CurrentTenantId.HasValue && x.Id == CurrentTenantId);
+        modelBuilder.Entity<MembershipAccessChange>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<TenantMembership>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<ProductCardChange>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<Product>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<PartyOpeningBalance>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<PartyOpeningOutboxEvent>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<Party>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<UserAccount>().HasQueryFilter(x =>
             Memberships.Any(m => m.UserId == x.Id && m.TenantId == CurrentTenantId));

@@ -8,6 +8,7 @@ public enum PaymentMethod { Cash, Card, Bank }
 
 public sealed class SalePayment : PostedEntity
 {
+    public Guid? CollectionId { get; private set; }
     public Guid SaleId { get; private set; }
     public Guid CustomerId { get; private set; }
     public string SaleNumber { get; private set; } = null!;
@@ -26,7 +27,7 @@ public sealed class SalePayment : PostedEntity
     public string RequestHash { get; private set; } = null!;
     private SalePayment() { }
     public SalePayment(Guid id, Guid tenantId, Guid userId, Sale sale, decimal amount, PaymentMethod method,
-        DateOnly date, int sequence, string hash, string? reference, FinancialAccount? account = null)
+        DateOnly date, int sequence, string hash, string? reference, FinancialAccount? account = null, Guid? collectionId = null)
     {
         Id = RequireId(id); TenantId = RequireId(tenantId); CreatedByUserId = RequireId(userId);
         if (sale.TenantId != tenantId) throw new ArgumentException("Satış bu işletmeye ait olmalıdır.");
@@ -35,6 +36,7 @@ public sealed class SalePayment : PostedEntity
         if (!Enum.IsDefined(method)) throw new ArgumentException("Tahsilat yöntemi geçersiz.");
         if (date < sale.OperationDate || date > new DateOnly(2100, 12, 31) || sequence <= 0)
             throw new ArgumentException("Tahsilat tarihi satış tarihinden önce olamaz.");
+        CollectionId = collectionId;
         SaleId = sale.Id; CustomerId = sale.CustomerId; SaleNumber = sale.Number; CustomerName = sale.CustomerName;
         Amount = amount; Method = method; OperationDate = date; Year = date.Year; Sequence = sequence;
         Number = $"TH-{Year}-{sequence:D6}"; RequestHash = RequireText(hash, 64);

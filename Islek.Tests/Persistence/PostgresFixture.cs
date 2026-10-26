@@ -19,6 +19,16 @@ public sealed class PostgresFactAttribute : FactAttribute
     }
 }
 
+public sealed class PostgresTheoryAttribute : TheoryAttribute
+{
+    public PostgresTheoryAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ISLEK_TEST_ADMIN_CONNECTION")) ||
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ISLEK_TEST_APP_CONNECTION")))
+            Skip = "Gerçek PostgreSQL testi için python3 scripts/dev-db.py test çalıştırın.";
+    }
+}
+
 public sealed record TestTenantContext(Guid? TenantId) : ITenantContext;
 public sealed record SeededTenant(Guid TenantId, Guid UserId, Guid ProductId);
 
@@ -80,6 +90,10 @@ public sealed class PostgresFixture : IAsyncLifetime
             GRANT SELECT, INSERT ON islek.sales, islek.sale_lines, islek.sale_outbox TO {role};
             GRANT SELECT, INSERT ON islek.sale_due_date_changes TO {role};
             GRANT SELECT, INSERT ON islek.product_card_changes TO {role};
+            GRANT SELECT, INSERT ON islek.customer_collections, islek.collection_allocations, islek.collection_outbox TO {role};
+            GRANT SELECT, INSERT ON islek.party_opening_balances, islek.party_opening_outbox TO {role};
+            GRANT SELECT, INSERT ON islek.cash_counts, islek.cash_count_outbox TO {role};
+            GRANT SELECT, INSERT ON islek.membership_access_changes TO {role};
             GRANT SELECT, INSERT ON islek.sale_payments, islek.payment_outbox TO {role};
             GRANT SELECT, INSERT ON islek.purchase_returns, islek.purchase_return_lines, islek.purchase_return_outbox TO {role};
             GRANT SELECT, INSERT ON islek.sale_returns, islek.sale_return_lines, islek.return_outbox TO {role};

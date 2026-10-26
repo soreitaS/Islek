@@ -9,6 +9,7 @@ public sealed class Party : TenantEntity
 {
     public string Code { get; private set; } = null!;
     public string Name { get; private set; } = null!;
+    public bool IsGeneralCustomer { get; private set; }
     public bool IsCustomer { get; private set; }
     public bool IsSupplier { get; private set; }
     public string? Phone { get; private set; }
@@ -28,8 +29,12 @@ public sealed class Party : TenantEntity
         IsSupplier = isSupplier;
         SetContactDetails(phone, email);
     }
+    public static Party GeneralCustomer(Guid tenantId, string code) =>
+        new Party(Guid.NewGuid(), tenantId, code, "Genel Müşteri", true, false) { IsGeneralCustomer = true };
+
     public void SetContactDetails(string? phone, string? email)
     {
+        if (IsGeneralCustomer) throw new ArgumentException("Genel Müşteri kartına kişisel iletişim bilgisi eklenemez.");
         var normalizedPhone = NormalizePhone(phone);
         var normalizedEmail = string.IsNullOrWhiteSpace(email) ? null : email.Trim();
         if (normalizedEmail is not null && (normalizedEmail.Length > 254 || normalizedEmail.Any(char.IsControl) ||

@@ -34,6 +34,12 @@ internal sealed class SaleReturnLineConfiguration : IEntityTypeConfiguration<Sal
     public void Configure(EntityTypeBuilder<SaleReturnLine> b)
     {
         PurchasingMapping.Map(b, "sale_return_lines");
+        b.Property(x => x.DiscountKind).HasConversion<string>().HasMaxLength(20).HasDefaultValue(DiscountKind.None);
+        b.Property(x => x.DiscountValue).HasDefaultValue(0m);
+        b.Property(x => x.DiscountAmount).HasDefaultValue(0m);
+        b.Property(x => x.DiscountNetAmount).HasDefaultValue(0m);
+        b.Property(x => x.DiscountReason).HasMaxLength(500);
+        b.ToTable(t => t.HasCheckConstraint("ck_sale_return_lines_discount", "discount_amount >= 0 AND discount_net_amount >= 0 AND ((discount_kind = 'None' AND discount_value = 0 AND discount_amount = 0 AND discount_net_amount = 0 AND discount_reason IS NULL) OR (discount_kind IN ('Amount','Percentage') AND discount_value > 0 AND (discount_kind <> 'Percentage' OR discount_value <= 100) AND discount_reason IS NOT NULL AND btrim(discount_reason) <> ''))"));
         b.Property(x => x.Sku).HasMaxLength(64); b.Property(x => x.Name).HasMaxLength(200); b.Property(x => x.Unit).HasMaxLength(20);
         b.Property(x => x.Quantity).HasPrecision(18, 4); b.Property(x => x.UnitPrice).HasPrecision(18, 4);
         b.Property(x => x.UnitCost).HasPrecision(24, 8); b.Property(x => x.TaxRate).HasPrecision(5, 2);

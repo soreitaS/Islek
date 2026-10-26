@@ -17,6 +17,8 @@ internal sealed class SalePaymentConfiguration : IEntityTypeConfiguration<SalePa
         b.Property(x => x.Number).HasMaxLength(40); b.Property(x => x.SaleNumber).HasMaxLength(40);
         b.Property(x => x.CustomerName).HasMaxLength(200); b.Property(x => x.Reference).HasMaxLength(200);
         b.Property(x => x.RequestHash).HasMaxLength(64); b.Property(x => x.Method).HasConversion<string>().HasMaxLength(20);
+        b.HasOne<CustomerCollection>().WithMany().HasForeignKey(x => new { x.TenantId, x.CollectionId, x.CustomerId })
+            .HasPrincipalKey(x => new { x.TenantId, x.Id, x.CustomerId }).OnDelete(DeleteBehavior.Restrict);
         b.HasIndex(x => new { x.TenantId, x.Year, x.Sequence }).IsUnique();
         b.HasIndex(x => new { x.TenantId, x.SaleId });
         b.HasAlternateKey(x => new { x.TenantId, x.Id, x.CustomerId });

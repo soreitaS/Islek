@@ -29,6 +29,12 @@ public sealed class FinancialAccount : PostedEntity
 
 public sealed class AccountMovement : PostedEntity
 {
+    public Guid? CollectionId { get; private set; }
+    public AccountMovement(CustomerCollection collection)
+    {
+        Initialize(collection.TenantId, collection.AccountId, collection.OperationDate, collection.Amount, $"{collection.Number} · Toplu tahsilat");
+        CollectionId = collection.Id; Source = "CustomerCollection";
+    }
     public Guid AccountId { get; private set; }
     public Guid? ExpenseId { get; private set; }
     public Guid? TransferOutId { get; private set; }

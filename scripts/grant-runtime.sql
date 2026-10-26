@@ -20,6 +20,7 @@ GRANT SELECT, INSERT ON islek.goods_receipts, islek.goods_receipt_lines,
 GRANT SELECT, INSERT ON islek.sales, islek.sale_lines, islek.sale_outbox TO islek_app;
 GRANT SELECT, INSERT ON islek.sale_due_date_changes TO islek_app;
 GRANT SELECT, INSERT ON islek.product_card_changes TO islek_app;
+GRANT SELECT, INSERT ON islek.membership_access_changes TO islek_app;
 
 GRANT SELECT, INSERT ON islek.sale_payments, islek.payment_outbox TO islek_app;
 
@@ -42,3 +43,9 @@ GRANT SELECT, INSERT ON islek.business_expenses, islek.expense_outbox TO islek_a
 GRANT SELECT, INSERT ON islek.sale_share_links TO islek_app;
 GRANT SELECT, INSERT ON islek.card_imports TO islek_app;
 GRANT UPDATE (revoked_at_utc, updated_at_utc) ON islek.sale_share_links TO islek_app;
+
+GRANT SELECT, INSERT ON islek.cash_counts, islek.cash_count_outbox TO islek_app;
+
+GRANT SELECT, INSERT ON islek.party_opening_balances, islek.party_opening_outbox TO islek_app;
+
+GRANT SELECT, INSERT ON islek.customer_collections, islek.collection_allocations, islek.collection_outbox TO islek_app;

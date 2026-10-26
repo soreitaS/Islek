@@ -307,6 +307,10 @@ namespace Islek.Infrastructure.Migrations
                         .HasColumnType("numeric(24,2)")
                         .HasColumnName("amount");
 
+                    b.Property<Guid?>("CollectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("collection_id");
+
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -371,6 +375,9 @@ namespace Islek.Infrastructure.Migrations
 
                     b.HasKey("TenantId", "Id");
 
+                    b.HasIndex("TenantId", "CollectionId")
+                        .IsUnique();
+
                     b.HasIndex("TenantId", "ExpenseId")
                         .IsUnique();
 
@@ -398,6 +405,8 @@ namespace Islek.Infrastructure.Migrations
                         .IsUnique()
                         .HasFilter("source = 'Opening'");
 
+                    b.HasIndex("TenantId", "CollectionId", "AccountId");
+
                     b.HasIndex("TenantId", "ExpenseId", "AccountId");
 
                     b.HasIndex("TenantId", "SupplierRefundId", "AccountId");
@@ -412,7 +421,7 @@ namespace Islek.Infrastructure.Migrations
 
                             t.HasCheckConstraint("ck_account_movement_date", "operation_date BETWEEN DATE '2000-01-01' AND DATE '2100-12-31'");
 
-                            t.HasCheckConstraint("ck_account_movement_source", "((((((source = 'Opening' AND payment_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL) OR (source = 'SalePayment' AND payment_id IS NOT NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount > 0) OR (source = 'SaleRefund' AND refund_id IS NOT NULL AND payment_id IS NULL AND supplier_payment_id IS NULL AND amount < 0) OR (source = 'SupplierPayment' AND supplier_payment_id IS NOT NULL AND payment_id IS NULL AND refund_id IS NULL AND amount < 0)) AND transfer_out_id IS NULL AND transfer_in_id IS NULL) OR (source = 'TransferOut' AND transfer_out_id IS NOT NULL AND transfer_in_id IS NULL AND payment_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount < 0) OR (source = 'TransferIn' AND transfer_in_id IS NOT NULL AND transfer_out_id IS NULL AND payment_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount > 0)) AND expense_id IS NULL) OR (source = 'BusinessExpense' AND expense_id IS NOT NULL AND transfer_out_id IS NULL AND transfer_in_id IS NULL AND payment_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount < 0)) AND supplier_refund_id IS NULL OR (source = 'SupplierRefund' AND supplier_refund_id IS NOT NULL AND payment_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND transfer_out_id IS NULL AND transfer_in_id IS NULL AND expense_id IS NULL AND amount > 0)");
+                            t.HasCheckConstraint("ck_account_movement_source", "(collection_id IS NULL AND (((((((source = 'Opening' AND payment_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL) OR (source = 'SalePayment' AND payment_id IS NOT NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount > 0) OR (source = 'SaleRefund' AND refund_id IS NOT NULL AND payment_id IS NULL AND supplier_payment_id IS NULL AND amount < 0) OR (source = 'SupplierPayment' AND supplier_payment_id IS NOT NULL AND payment_id IS NULL AND refund_id IS NULL AND amount < 0)) AND transfer_out_id IS NULL AND transfer_in_id IS NULL) OR (source = 'TransferOut' AND transfer_out_id IS NOT NULL AND transfer_in_id IS NULL AND payment_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount < 0) OR (source = 'TransferIn' AND transfer_in_id IS NOT NULL AND transfer_out_id IS NULL AND payment_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount > 0)) AND expense_id IS NULL) OR (source = 'BusinessExpense' AND expense_id IS NOT NULL AND transfer_out_id IS NULL AND transfer_in_id IS NULL AND payment_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount < 0)) AND supplier_refund_id IS NULL OR (source = 'SupplierRefund' AND supplier_refund_id IS NOT NULL AND payment_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND transfer_out_id IS NULL AND transfer_in_id IS NULL AND expense_id IS NULL AND amount > 0))) OR (source = 'CustomerCollection' AND collection_id IS NOT NULL AND payment_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND supplier_refund_id IS NULL AND expense_id IS NULL AND transfer_out_id IS NULL AND transfer_in_id IS NULL AND amount > 0)");
                         });
                 });
 
@@ -732,6 +741,151 @@ namespace Islek.Infrastructure.Migrations
 
                             t.HasCheckConstraint("ck_expense_description", "btrim(description) <> ''");
                         });
+                });
+
+            modelBuilder.Entity("Islek.Domain.Finance.CashCount", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("account_id");
+
+                    b.Property<decimal>("CountedAmount")
+                        .HasPrecision(24, 2)
+                        .HasColumnType("numeric(24,2)")
+                        .HasColumnName("counted_amount");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("CreatedByName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by_name");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<decimal>("Difference")
+                        .HasPrecision(24, 2)
+                        .HasColumnType("numeric(24,2)")
+                        .HasColumnName("difference");
+
+                    b.Property<decimal>("ExpectedAmount")
+                        .HasPrecision(24, 2)
+                        .HasColumnType("numeric(24,2)")
+                        .HasColumnName("expected_amount");
+
+                    b.Property<string>("MovementRevision")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("movement_revision");
+
+                    b.Property<DateOnly>("OperationDate")
+                        .HasColumnType("date")
+                        .HasColumnName("operation_date");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("request_hash");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("TenantId", "Id");
+
+                    b.HasIndex("TenantId", "CreatedByUserId");
+
+                    b.HasIndex("TenantId", "AccountId", "OperationDate", "Revision")
+                        .IsUnique();
+
+                    b.ToTable("cash_counts", "islek", t =>
+                        {
+                            t.HasCheckConstraint("ck_cash_count_amount", "counted_amount BETWEEN 0 AND 1000000000 AND difference = counted_amount - expected_amount");
+
+                            t.HasCheckConstraint("ck_cash_count_date", "operation_date BETWEEN DATE '2000-01-01' AND DATE '2100-12-31' AND revision > 0");
+
+                            t.HasCheckConstraint("ck_cash_count_reason", "difference = 0 OR (reason IS NOT NULL AND btrim(reason) <> '')");
+                        });
+                });
+
+            modelBuilder.Entity("Islek.Domain.Finance.CashCountOutboxEvent", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("CashCountId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cash_count_id");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("event_type");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("TenantId", "Id");
+
+                    b.HasIndex("TenantId", "CashCountId")
+                        .IsUnique();
+
+                    b.ToTable("cash_count_outbox", "islek");
                 });
 
             modelBuilder.Entity("Islek.Domain.Finance.ExpenseOutboxEvent", b =>
@@ -1194,6 +1348,12 @@ namespace Islek.Infrastructure.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_customer");
 
+                    b.Property<bool>("IsGeneralCustomer")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_general_customer");
+
                     b.Property<bool>("IsSupplier")
                         .HasColumnType("boolean")
                         .HasColumnName("is_supplier");
@@ -1223,6 +1383,10 @@ namespace Islek.Infrastructure.Migrations
 
                     b.HasKey("TenantId", "Id");
 
+                    b.HasIndex("TenantId")
+                        .IsUnique()
+                        .HasFilter("is_general_customer");
+
                     b.HasIndex("TenantId", "Code")
                         .IsUnique();
 
@@ -1230,11 +1394,415 @@ namespace Islek.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_parties_code", "btrim(code) <> ''");
 
+                            t.HasCheckConstraint("ck_parties_general", "NOT is_general_customer OR (is_customer AND NOT is_supplier AND is_active AND phone IS NULL AND email IS NULL)");
+
                             t.HasCheckConstraint("ck_parties_name", "btrim(name) <> ''");
 
                             t.HasCheckConstraint("ck_parties_phone", "phone IS NULL OR phone ~ '^[+][1-9][0-9]{7,14}$'");
 
                             t.HasCheckConstraint("ck_parties_role", "is_customer OR is_supplier");
+                        });
+                });
+
+            modelBuilder.Entity("Islek.Domain.Parties.PartyOpeningBalance", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("Balance")
+                        .HasPrecision(24, 2)
+                        .HasColumnType("numeric(24,2)")
+                        .HasColumnName("balance");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("CreatedByName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by_name");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<decimal>("MovementAmount")
+                        .HasPrecision(24, 2)
+                        .HasColumnType("numeric(24,2)")
+                        .HasColumnName("movement_amount");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("number");
+
+                    b.Property<DateOnly>("OperationDate")
+                        .HasColumnType("date")
+                        .HasColumnName("operation_date");
+
+                    b.Property<Guid>("PartyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("party_id");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("request_hash");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("sequence");
+
+                    b.Property<string>("Side")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("side");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("integer")
+                        .HasColumnName("year");
+
+                    b.HasKey("TenantId", "Id");
+
+                    b.HasIndex("TenantId", "CreatedByUserId");
+
+                    b.HasIndex("TenantId", "Year", "Sequence")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "PartyId", "Side", "Revision")
+                        .IsUnique();
+
+                    b.ToTable("party_opening_balances", "islek", t =>
+                        {
+                            t.HasCheckConstraint("ck_party_opening_amount", "balance BETWEEN -1000000000 AND 1000000000 AND movement_amount <> 0 AND side IN ('Customer', 'Supplier')");
+
+                            t.HasCheckConstraint("ck_party_opening_date", "operation_date BETWEEN DATE '2000-01-01' AND DATE '2100-12-31' AND year = EXTRACT(YEAR FROM operation_date) AND revision > 0 AND sequence > 0");
+
+                            t.HasCheckConstraint("ck_party_opening_text", "btrim(reason) <> ''");
+                        });
+                });
+
+            modelBuilder.Entity("Islek.Domain.Parties.PartyOpeningOutboxEvent", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("event_type");
+
+                    b.Property<Guid>("OpeningBalanceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("opening_balance_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("TenantId", "Id");
+
+                    b.HasIndex("TenantId", "OpeningBalanceId")
+                        .IsUnique();
+
+                    b.ToTable("party_opening_outbox", "islek");
+                });
+
+            modelBuilder.Entity("Islek.Domain.Payments.CollectionAllocation", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(24, 2)
+                        .HasColumnType("numeric(24,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<Guid>("CollectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("collection_id");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<string>("DocumentNumber")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("document_number");
+
+                    b.Property<Guid?>("OpeningBalanceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("opening_balance_id");
+
+                    b.Property<Guid?>("SaleId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sale_id");
+
+                    b.Property<Guid?>("SalePaymentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sale_payment_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("TenantId", "Id");
+
+                    b.HasIndex("TenantId", "CollectionId", "CustomerId");
+
+                    b.HasIndex("TenantId", "CollectionId", "OpeningBalanceId")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "CollectionId", "SaleId")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "OpeningBalanceId", "CustomerId");
+
+                    b.HasIndex("TenantId", "SaleId", "CustomerId");
+
+                    b.HasIndex("TenantId", "SalePaymentId", "CustomerId");
+
+                    b.ToTable("collection_allocations", "islek", t =>
+                        {
+                            t.HasCheckConstraint("ck_collection_allocation", "amount > 0 AND ((sale_id IS NOT NULL AND sale_payment_id IS NOT NULL AND opening_balance_id IS NULL) OR (sale_id IS NULL AND sale_payment_id IS NULL AND opening_balance_id IS NOT NULL))");
+                        });
+                });
+
+            modelBuilder.Entity("Islek.Domain.Payments.CollectionOutboxEvent", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("CollectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("collection_id");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("event_type");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("TenantId", "Id");
+
+                    b.HasIndex("TenantId", "CollectionId")
+                        .IsUnique();
+
+                    b.ToTable("collection_outbox", "islek");
+                });
+
+            modelBuilder.Entity("Islek.Domain.Payments.CustomerCollection", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AccountCode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("account_code");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("account_id");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(24, 2)
+                        .HasColumnType("numeric(24,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("CreatedByName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by_name");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<string>("CustomerName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("customer_name");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("method");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("number");
+
+                    b.Property<DateOnly>("OperationDate")
+                        .HasColumnType("date")
+                        .HasColumnName("operation_date");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("reference");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("request_hash");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("sequence");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("integer")
+                        .HasColumnName("year");
+
+                    b.HasKey("TenantId", "Id");
+
+                    b.HasIndex("TenantId", "AccountId");
+
+                    b.HasIndex("TenantId", "CreatedByUserId");
+
+                    b.HasIndex("TenantId", "CustomerId");
+
+                    b.HasIndex("TenantId", "Year", "Sequence")
+                        .IsUnique();
+
+                    b.ToTable("customer_collections", "islek", t =>
+                        {
+                            t.HasCheckConstraint("ck_collection_amount", "amount > 0 AND amount <= 1000000000 AND method IN ('Cash','Card','Bank')");
+
+                            t.HasCheckConstraint("ck_collection_date", "operation_date BETWEEN DATE '2000-01-01' AND DATE '2100-12-31' AND year = EXTRACT(YEAR FROM operation_date) AND sequence > 0");
                         });
                 });
 
@@ -1312,6 +1880,10 @@ namespace Islek.Infrastructure.Migrations
                         .HasPrecision(24, 2)
                         .HasColumnType("numeric(24,2)")
                         .HasColumnName("amount");
+
+                    b.Property<Guid?>("CollectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("collection_id");
 
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .ValueGeneratedOnAdd()
@@ -1397,6 +1969,8 @@ namespace Islek.Infrastructure.Migrations
                     b.HasIndex("TenantId", "CreatedByUserId");
 
                     b.HasIndex("TenantId", "SaleId");
+
+                    b.HasIndex("TenantId", "CollectionId", "CustomerId");
 
                     b.HasIndex("TenantId", "SaleId", "CustomerId");
 
@@ -1648,11 +2222,19 @@ namespace Islek.Infrastructure.Migrations
                         .HasColumnType("numeric(24,2)")
                         .HasColumnName("amount");
 
+                    b.Property<Guid?>("CollectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("collection_id");
+
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc")
                         .HasDefaultValueSql("now()");
+
+                    b.Property<Guid?>("OpeningBalanceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("opening_balance_id");
 
                     b.Property<Guid>("PartyId")
                         .HasColumnType("uuid")
@@ -1704,6 +2286,12 @@ namespace Islek.Infrastructure.Migrations
 
                     b.HasKey("TenantId", "Id");
 
+                    b.HasIndex("TenantId", "CollectionId")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "OpeningBalanceId")
+                        .IsUnique();
+
                     b.HasIndex("TenantId", "PartyId");
 
                     b.HasIndex("TenantId", "PaymentId")
@@ -1730,6 +2318,10 @@ namespace Islek.Infrastructure.Migrations
                     b.HasIndex("TenantId", "SupplierRefundId")
                         .IsUnique();
 
+                    b.HasIndex("TenantId", "CollectionId", "PartyId");
+
+                    b.HasIndex("TenantId", "OpeningBalanceId", "PartyId");
+
                     b.HasIndex("TenantId", "PaymentId", "PartyId");
 
                     b.HasIndex("TenantId", "PurchaseReturnId", "PartyId");
@@ -1748,7 +2340,7 @@ namespace Islek.Infrastructure.Migrations
 
                     b.ToTable("party_movements", "islek", t =>
                         {
-                            t.HasCheckConstraint("ck_party_source_amount", "((purchase_return_id IS NULL AND receipt_id IS NOT NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount <= 0) OR (purchase_return_id IS NULL AND receipt_id IS NULL AND sale_id IS NOT NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount >= 0) OR (purchase_return_id IS NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NOT NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount < 0) OR (purchase_return_id IS NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NOT NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount <= 0) OR (purchase_return_id IS NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NOT NULL AND supplier_payment_id IS NULL AND amount > 0) OR (purchase_return_id IS NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NOT NULL AND amount > 0) OR (purchase_return_id IS NOT NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount >= 0)) AND supplier_refund_id IS NULL OR (supplier_refund_id IS NOT NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND purchase_return_id IS NULL AND amount < 0)");
+                            t.HasCheckConstraint("ck_party_source_amount", "(collection_id IS NULL AND ((opening_balance_id IS NULL AND (((purchase_return_id IS NULL AND receipt_id IS NOT NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount <= 0) OR (purchase_return_id IS NULL AND receipt_id IS NULL AND sale_id IS NOT NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount >= 0) OR (purchase_return_id IS NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NOT NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount < 0) OR (purchase_return_id IS NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NOT NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount <= 0) OR (purchase_return_id IS NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NOT NULL AND supplier_payment_id IS NULL AND amount > 0) OR (purchase_return_id IS NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NOT NULL AND amount > 0) OR (purchase_return_id IS NOT NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND amount >= 0)) AND supplier_refund_id IS NULL OR (supplier_refund_id IS NOT NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND purchase_return_id IS NULL AND amount < 0))) OR (opening_balance_id IS NOT NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND purchase_return_id IS NULL AND supplier_refund_id IS NULL AND amount <> 0))) OR (collection_id IS NOT NULL AND opening_balance_id IS NULL AND receipt_id IS NULL AND sale_id IS NULL AND payment_id IS NULL AND return_id IS NULL AND refund_id IS NULL AND supplier_payment_id IS NULL AND purchase_return_id IS NULL AND supplier_refund_id IS NULL AND amount < 0)");
                         });
                 });
 
@@ -2899,6 +3491,40 @@ namespace Islek.Infrastructure.Migrations
                         .HasColumnName("created_at_utc")
                         .HasDefaultValueSql("now()");
 
+                    b.Property<decimal>("DiscountAmount")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(24, 2)
+                        .HasColumnType("numeric(24,2)")
+                        .HasDefaultValue(0m)
+                        .HasColumnName("discount_amount");
+
+                    b.Property<string>("DiscountKind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("None")
+                        .HasColumnName("discount_kind");
+
+                    b.Property<decimal>("DiscountNetAmount")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(24, 2)
+                        .HasColumnType("numeric(24,2)")
+                        .HasDefaultValue(0m)
+                        .HasColumnName("discount_net_amount");
+
+                    b.Property<string>("DiscountReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("discount_reason");
+
+                    b.Property<decimal>("DiscountValue")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(24, 2)
+                        .HasColumnType("numeric(24,2)")
+                        .HasDefaultValue(0m)
+                        .HasColumnName("discount_value");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -3013,6 +3639,8 @@ namespace Islek.Infrastructure.Migrations
                             t.HasCheckConstraint("ck_return_line_mode", "price_mode IN ('TaxInclusive', 'TaxExclusive')");
 
                             t.HasCheckConstraint("ck_return_line_values", "quantity > 0 AND quantity <= 1000000 AND net_amount >= 0 AND tax_amount >= 0 AND total_amount = net_amount + tax_amount AND unit_cost >= 0 AND net_cost >= 0");
+
+                            t.HasCheckConstraint("ck_sale_return_lines_discount", "discount_amount >= 0 AND discount_net_amount >= 0 AND ((discount_kind = 'None' AND discount_value = 0 AND discount_amount = 0 AND discount_net_amount = 0 AND discount_reason IS NULL) OR (discount_kind IN ('Amount','Percentage') AND discount_value > 0 AND (discount_kind <> 'Percentage' OR discount_value <= 100) AND discount_reason IS NOT NULL AND btrim(discount_reason) <> ''))");
                         });
                 });
 
@@ -3071,6 +3699,12 @@ namespace Islek.Infrastructure.Migrations
                         .HasColumnType("date")
                         .HasColumnName("operation_date");
 
+                    b.Property<bool>("PaidAtCheckout")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("paid_at_checkout");
+
                     b.Property<string>("Reference")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
@@ -3125,6 +3759,8 @@ namespace Islek.Infrastructure.Migrations
 
                     b.ToTable("sales", "islek", t =>
                         {
+                            t.HasCheckConstraint("ck_sale_checkout", "NOT paid_at_checkout OR due_date IS NULL");
+
                             t.HasCheckConstraint("ck_sale_date", "operation_date BETWEEN DATE '2000-01-01' AND DATE '2100-12-31' AND year = EXTRACT(YEAR FROM operation_date) AND sequence > 0");
 
                             t.HasCheckConstraint("ck_sale_due_date", "due_date IS NULL OR (due_date >= operation_date AND due_date <= DATE '2100-12-31')");
@@ -3233,6 +3869,40 @@ namespace Islek.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc")
                         .HasDefaultValueSql("now()");
+
+                    b.Property<decimal>("DiscountAmount")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(24, 2)
+                        .HasColumnType("numeric(24,2)")
+                        .HasDefaultValue(0m)
+                        .HasColumnName("discount_amount");
+
+                    b.Property<string>("DiscountKind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("None")
+                        .HasColumnName("discount_kind");
+
+                    b.Property<decimal>("DiscountNetAmount")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(24, 2)
+                        .HasColumnType("numeric(24,2)")
+                        .HasDefaultValue(0m)
+                        .HasColumnName("discount_net_amount");
+
+                    b.Property<string>("DiscountReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("discount_reason");
+
+                    b.Property<decimal>("DiscountValue")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(24, 2)
+                        .HasColumnType("numeric(24,2)")
+                        .HasDefaultValue(0m)
+                        .HasColumnName("discount_value");
 
                     b.Property<string>("Kind")
                         .IsRequired()
@@ -3344,6 +4014,8 @@ namespace Islek.Infrastructure.Migrations
                             t.HasCheckConstraint("ck_sale_line_totals", "net_amount >= 0 AND tax_amount >= 0 AND total_amount = net_amount + tax_amount AND unit_cost >= 0 AND net_cost >= 0");
 
                             t.HasCheckConstraint("ck_sale_line_values", "quantity > 0 AND quantity <= 1000000 AND unit_price BETWEEN 0 AND 1000000000 AND tax_rate BETWEEN 0 AND 100 AND position > 0");
+
+                            t.HasCheckConstraint("ck_sale_lines_discount", "discount_amount >= 0 AND discount_net_amount >= 0 AND ((discount_kind = 'None' AND discount_value = 0 AND discount_amount = 0 AND discount_net_amount = 0 AND discount_reason IS NULL) OR (discount_kind IN ('Amount','Percentage') AND discount_value > 0 AND (discount_kind <> 'Percentage' OR discount_value <= 100) AND discount_reason IS NOT NULL AND btrim(discount_reason) <> ''))");
                         });
                 });
 
@@ -3481,6 +4153,73 @@ namespace Islek.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Islek.Domain.Tenancy.MembershipAccessChange", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AfterJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("after_json");
+
+                    b.Property<string>("BeforeJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("before_json");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("CreatedByName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by_name");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<Guid>("MembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("membership_id");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("TenantId", "Id");
+
+                    b.HasIndex("TenantId", "CreatedByUserId");
+
+                    b.HasIndex("TenantId", "MembershipId", "CreatedAtUtc");
+
+                    b.ToTable("membership_access_changes", "islek");
+                });
+
             modelBuilder.Entity("Islek.Domain.Tenancy.Tenant", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3529,6 +4268,36 @@ namespace Islek.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<bool>("CanChangeSalePrices")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("can_change_sale_prices");
+
+                    b.Property<bool>("CanCollectPayments")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("can_collect_payments");
+
+                    b.Property<bool>("CanRefundSales")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("can_refund_sales");
+
+                    b.Property<bool>("CanReturnSales")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("can_return_sales");
+
+                    b.Property<bool>("CanSellOnCredit")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("can_sell_on_credit");
+
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -3538,6 +4307,13 @@ namespace Islek.Infrastructure.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean")
                         .HasColumnName("is_active");
+
+                    b.Property<decimal>("MaxDiscountPercent")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)")
+                        .HasDefaultValue(0m)
+                        .HasColumnName("max_discount_percent");
 
                     b.Property<string>("Role")
                         .IsRequired()
@@ -3570,7 +4346,9 @@ namespace Islek.Infrastructure.Migrations
 
                     b.ToTable("memberships", "islek", t =>
                         {
-                            t.HasCheckConstraint("ck_memberships_role", "role IN ('Owner', 'Employee')");
+                            t.HasCheckConstraint("ck_memberships_role", "role IN ('Owner', 'Employee', 'Cashier')");
+
+                            t.HasCheckConstraint("ck_memberships_sales_access", "max_discount_percent BETWEEN 0 AND 100 AND (role <> 'Employee' OR (NOT can_collect_payments AND NOT can_sell_on_credit AND NOT can_return_sales AND NOT can_refund_sales AND NOT can_change_sale_prices AND max_discount_percent = 0)) AND (role <> 'Cashier' OR can_collect_payments OR can_sell_on_credit)");
                         });
                 });
 
@@ -3688,6 +4466,12 @@ namespace Islek.Infrastructure.Migrations
                         .HasForeignKey("TenantId", "SupplierPaymentId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("Islek.Domain.Payments.CustomerCollection", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CollectionId", "AccountId")
+                        .HasPrincipalKey("TenantId", "Id", "AccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Islek.Domain.Finance.BusinessExpense", null)
                         .WithMany()
                         .HasForeignKey("TenantId", "ExpenseId", "AccountId")
@@ -3774,6 +4558,43 @@ namespace Islek.Infrastructure.Migrations
                         .WithMany()
                         .HasForeignKey("TenantId", "CreatedByUserId")
                         .HasPrincipalKey("TenantId", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Islek.Domain.Finance.CashCount", b =>
+                {
+                    b.HasOne("Islek.Domain.Tenancy.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Finance.FinancialAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Tenancy.TenantMembership", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CreatedByUserId")
+                        .HasPrincipalKey("TenantId", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Islek.Domain.Finance.CashCountOutboxEvent", b =>
+                {
+                    b.HasOne("Islek.Domain.Tenancy.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Finance.CashCount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CashCountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -3886,6 +4707,120 @@ namespace Islek.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Islek.Domain.Parties.PartyOpeningBalance", b =>
+                {
+                    b.HasOne("Islek.Domain.Tenancy.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Tenancy.TenantMembership", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CreatedByUserId")
+                        .HasPrincipalKey("TenantId", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Parties.Party", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "PartyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Islek.Domain.Parties.PartyOpeningOutboxEvent", b =>
+                {
+                    b.HasOne("Islek.Domain.Tenancy.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Parties.PartyOpeningBalance", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "OpeningBalanceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Islek.Domain.Payments.CollectionAllocation", b =>
+                {
+                    b.HasOne("Islek.Domain.Tenancy.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Payments.CustomerCollection", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CollectionId", "CustomerId")
+                        .HasPrincipalKey("TenantId", "Id", "CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Parties.PartyOpeningBalance", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "OpeningBalanceId", "CustomerId")
+                        .HasPrincipalKey("TenantId", "Id", "PartyId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Islek.Domain.Sales.Sale", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "SaleId", "CustomerId")
+                        .HasPrincipalKey("TenantId", "Id", "CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Islek.Domain.Payments.SalePayment", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "SalePaymentId", "CustomerId")
+                        .HasPrincipalKey("TenantId", "Id", "CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Islek.Domain.Payments.CollectionOutboxEvent", b =>
+                {
+                    b.HasOne("Islek.Domain.Tenancy.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Payments.CustomerCollection", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CollectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Islek.Domain.Payments.CustomerCollection", b =>
+                {
+                    b.HasOne("Islek.Domain.Tenancy.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Finance.FinancialAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Tenancy.TenantMembership", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CreatedByUserId")
+                        .HasPrincipalKey("TenantId", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Parties.Party", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Islek.Domain.Payments.PaymentOutboxEvent", b =>
                 {
                     b.HasOne("Islek.Domain.Tenancy.Tenant", null)
@@ -3920,6 +4855,12 @@ namespace Islek.Infrastructure.Migrations
                         .HasPrincipalKey("TenantId", "UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Islek.Domain.Payments.CustomerCollection", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CollectionId", "CustomerId")
+                        .HasPrincipalKey("TenantId", "Id", "CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Islek.Domain.Sales.Sale", null)
                         .WithMany()
@@ -3979,6 +4920,18 @@ namespace Islek.Infrastructure.Migrations
                         .HasForeignKey("TenantId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Islek.Domain.Payments.CustomerCollection", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CollectionId", "PartyId")
+                        .HasPrincipalKey("TenantId", "Id", "CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Islek.Domain.Parties.PartyOpeningBalance", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "OpeningBalanceId", "PartyId")
+                        .HasPrincipalKey("TenantId", "Id", "PartyId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Islek.Domain.Payments.SalePayment", null)
                         .WithMany()
@@ -4433,6 +5386,28 @@ namespace Islek.Infrastructure.Migrations
                     b.HasOne("Islek.Domain.Sales.Sale", null)
                         .WithMany()
                         .HasForeignKey("TenantId", "SaleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Islek.Domain.Tenancy.MembershipAccessChange", b =>
+                {
+                    b.HasOne("Islek.Domain.Tenancy.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Tenancy.TenantMembership", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CreatedByUserId")
+                        .HasPrincipalKey("TenantId", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Islek.Domain.Tenancy.TenantMembership", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "MembershipId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
