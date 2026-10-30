@@ -45,6 +45,17 @@ async function allCards(id, kind) {
   }
 }
 export const api = {
+  lastCustomerPrice: (id, customerId, productId, signal) => request(`${tenantPath(id)}/sales/last-customer-price?${new URLSearchParams({ customerId, productId })}`, { signal }),
+  repeatSale: (id, saleId) => request(`${tenantPath(id)}/sales/${encodeURIComponent(saleId)}/repeat-template`),
+  collectionItems: (id, customer, offset = 0) => request(`${tenantPath(id)}/parties/${encodeURIComponent(customer)}/collections/open-items?offset=${offset}&limit=100`),
+  collectionHistory: (id, customer, offset = 0) => request(`${tenantPath(id)}/parties/${encodeURIComponent(customer)}/collections?offset=${offset}&limit=25`),
+  collection: (id, customer, collection) => request(`${tenantPath(id)}/parties/${encodeURIComponent(customer)}/collections/${encodeURIComponent(collection)}`),
+  postCollection: (id, customer, body, key) => request(`${tenantPath(id)}/parties/${encodeURIComponent(customer)}/collections`, { method: 'POST', body, key }),
+  partyOpenings: (id, partyId, offset = 0) => request(`${tenantPath(id)}/parties/${encodeURIComponent(partyId)}/opening-balances?offset=${offset}&limit=25`),
+  postPartyOpening: (id, partyId, body, key) => request(`${tenantPath(id)}/parties/${encodeURIComponent(partyId)}/opening-balances`, { method: 'POST', body, key }),
+  cashCountPreview: (id, account, date) => request(`${tenantPath(id)}/financial-accounts/${encodeURIComponent(account)}/cash-counts/preview?${new URLSearchParams({ date })}`),
+  cashCountHistory: (id, account, offset = 0) => request(`${tenantPath(id)}/financial-accounts/${encodeURIComponent(account)}/cash-counts?offset=${offset}&limit=25`),
+  postCashCount: (id, account, body, key) => request(`${tenantPath(id)}/financial-accounts/${encodeURIComponent(account)}/cash-counts`, { method: 'POST', body, key }),
   saleFile: (id, saleId, format, signal) => request(`${tenantPath(id)}/sales/${encodeURIComponent(saleId)}/summary/file/${encodeURIComponent(format)}`, { download: true, signal }),
   saleReminder: (id, saleId) => request(`${tenantPath(id)}/sales/${encodeURIComponent(saleId)}/reminder`),
   reminderLink: (id, saleId, body, key) => request(`${tenantPath(id)}/sales/${encodeURIComponent(saleId)}/reminder/link`, { method: 'POST', body, key }),
@@ -58,6 +69,9 @@ export const api = {
   register: body => request('/api/v1/auth/register', { method: 'POST', body }),
   login: body => request('/api/v1/auth/login', { method: 'POST', body }),
   logout: () => request('/api/v1/auth/logout', { method: 'POST' }),
+  setSalesPermissions: (id, memberId, body) => request(`${tenantPath(id)}/memberships/${encodeURIComponent(memberId)}/sales-permissions`, { method: 'PUT', body }),
+  salesPermissionHistory: (id, memberId) => request(`${tenantPath(id)}/memberships/${encodeURIComponent(memberId)}/sales-permissions/history`),
+  saleAccounts: (id, offset = 0) => request(`${tenantPath(id)}/sales/available-accounts?offset=${offset}&limit=100`),
   tenants: () => request('/api/v1/tenants'),
   createTenant: name => request('/api/v1/tenants', { method: 'POST', body: { name } }),
   product: (id, productId) => request(`${tenantPath(id)}/products/${encodeURIComponent(productId)}`),

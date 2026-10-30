@@ -1,9 +1,13 @@
 import { whatsappTextUrl, canShareFile } from './whatsapp.js';
+import { DraftStore, DraftConflict } from './sale-drafts.js';
+import { captureSaleForm, catalogSnapshot, meaningful, draftReview } from './sale-draft-ui.js';
+import { amountCents, centsText, saleTotalCents } from './sale-totals.js';
 import { api, ApiError } from './api.js';
 import { icon } from './icons.js';
 import { BarcodeCamera } from './barcode-camera.js';
-import { escape, renderAuth, renderChooser, renderShell, renderResults, renderModal, renderBootError, isOwner, receiptRow, money } from './views.js';
+import { escape, renderAuth, renderChooser, renderShell, renderResults, renderModal, renderBootError, isOwner, canSell, canCollect, canCredit, canReturn, canRefund, canPrice, discountLimit, receiptRow, checkoutPaymentRow, money } from './views.js';
 
+let saleDraftSession = null;
 const root = document.querySelector('#app');
 const modal = document.querySelector('#modal');
 const state = {
@@ -21,7 +25,10 @@ function forgetTenant() { try { if (state.user) sessionStorage.removeItem(`islek
 function render() {
   if (!state.user) { root.innerHTML = renderAuth(state); document.title = 'İşlek — İşinin yanında.'; return; }
   if (!state.tenant) { root.innerHTML = renderChooser(state); document.title = 'İşletmelerim · İşlek'; return; }
-  if (['members', 'receipts', 'sales', 'accounts', 'expenses'].includes(state.page) && !isOwner(state)) state.page = 'overview';
+  if ((['members', 'receipts', 'accounts', 'expenses'].includes(state.page) && !isOwner(state)) || (state.page === 'sales' && !canSell(state))) state.page = 'overview';
+  state.pendingCollection = pendingReceipt('collection');
+  state.pendingPartyOpening = pendingReceipt('party-opening');
+  state.pendingCashCount = pendingReceipt('cash-count');
   state.pendingReminder = pendingReceipt('reminder');
   state.pendingSaleShare = pendingReceipt('sale-share');
   state.pendingSaleDueDate = pendingReceipt('sale-due-date');
@@ -75,17 +82,22 @@ async function refreshData() {
   if (!state.tenant) return;
   const epoch = ++state.loadEpoch;
   const tenantId = state.tenant.tenantId;
-  const owner = isOwner(state);
+  let owner = isOwner(state);
   const expenseFilters = state.expenses?.filters || defaultExpenseFilters();
   state.dataStatus = 'loading';
   state.dataError = '';
   state.products = []; state.stockAlerts = null; state.receivables = null; state.accounts = null; state.expenses = null; state.parties = []; state.members = []; state.receipts = []; state.supplierBalances = []; state.sales = []; state.customerBalances = [];
   render();
   try {
+    const memberships = await api.tenants();
+    if (epoch !== state.loadEpoch || state.tenant?.tenantId !== tenantId) return;
+    const current = memberships.find(x => x.tenantId === tenantId);
+    if (!current) throw new ApiError(403, 'İşletme erişimin kaldırılmış.');
+    state.tenants = memberships; state.tenant = current; owner = isOwner(state);
     const [products, parties, members, receipts, supplierBalances, sales, customerBalances, stockAlerts, accounts, expenseResult, receivables] = await Promise.all([
       api.products(tenantId), api.parties(tenantId), owner ? api.members(tenantId) : Promise.resolve([]),
       owner ? api.receipts(tenantId) : Promise.resolve([]), owner ? api.supplierBalances(tenantId) : Promise.resolve([]),
-      owner ? api.sales(tenantId) : Promise.resolve([]), owner ? api.customerBalances(tenantId) : Promise.resolve([]), api.stockAlerts(tenantId, { limit: 5 }), owner ? api.accounts(tenantId) : Promise.resolve(null), owner ? api.businessExpenses(tenantId, expenseFilters) : Promise.resolve(null), owner ? api.saleReceivables(tenantId, { limit: 5 }) : Promise.resolve(null)
+      canSell(state) ? api.sales(tenantId) : Promise.resolve([]), owner ? api.customerBalances(tenantId) : Promise.resolve([]), api.stockAlerts(tenantId, { limit: 5 }), owner ? api.accounts(tenantId) : Promise.resolve(null), owner ? api.businessExpenses(tenantId, expenseFilters) : Promise.resolve(null), owner ? api.saleReceivables(tenantId, { limit: 5 }) : Promise.resolve(null)
     ]);
     if (epoch !== state.loadEpoch || state.tenant?.tenantId !== tenantId) return;
     Object.assign(state, { products, parties, members, receipts, supplierBalances, sales, customerBalances, stockAlerts, receivables, accounts, expenses: owner ? { filters: expenseFilters, status: 'ready', result: expenseResult } : null, dataStatus: 'ready' });
@@ -116,7 +128,7 @@ async function accessError(error) {
     }
     const updated = state.tenants.find(tenant => tenant.tenantId === previousTenant);
     // Rol değişmişse yeni izinleri uygula; iptal edilmiş üyeliği yeniden açma.
-    if (updated && updated.role === 'Employee') await enterTenant(updated);
+    if (updated) await enterTenant(updated);
     else render();
     toast('İşletme erişimin veya yetkin değişmiş. Güncel erişimlerin yüklendi.', true);
     return true;
@@ -126,7 +138,7 @@ async function accessError(error) {
 
 function go(page, push = true) {
   stopSaleBarcode();
-  if (!pageTitles[page] || (['members', 'receipts', 'sales', 'accounts', 'expenses'].includes(page) && !isOwner(state))) page = 'overview';
+  if (!pageTitles[page] || ((['members', 'receipts', 'accounts', 'expenses'].includes(page) && !isOwner(state)) || (page === 'sales' && !canSell(state)))) page = 'overview';
   Object.assign(state, { page, search: '', filter: 'all', menuOpen: false });
   if (push && location.hash !== `#${page}`) history.pushState(null, '', `#${page}`);
   render();
@@ -147,12 +159,18 @@ function openModal(kind, item = null) {
   modal.innerHTML = renderModal(kind, state, item);
   if (['receipt', 'sale', 'payment', 'return', 'refund', 'supplier-payment', 'purchase-return', 'supplier-refund', 'stock-count', 'account', 'transfer', 'expense'].includes(kind)) {
     const pending = pendingReceipt(kind);
-    if (pending) modal.innerHTML = `<header class="modal-header"><div><h2 id="modal-title">${kind === 'expense' ? 'Gider' : kind === 'transfer' ? 'Transfer' : kind === 'account' ? 'Hesap açılışı' : kind === 'stock-count' ? 'Stok sayımı' : kind === 'supplier-refund' ? 'Tedarikçiden para iadesi' : kind === 'purchase-return' ? 'Alış iadesi' : kind === 'supplier-payment' ? 'Tedarikçi ödemesi' : kind === 'refund' ? 'Para iadesi' : kind === 'return' ? 'İade' : kind === 'payment' ? 'Tahsilat' : kind === 'sale' ? 'Satış' : 'Mal girişi'} sonucunu kontrol et</h2><p>Önceki isteğin sonucu henüz doğrulanmadı.</p></div></header><form data-form="${kind}"><div class="modal-body"><div class="form-error" role="alert"></div><p>Aynı işlemi güvenle tekrar göndererek sonucunu alabilirsin. İşlem ikinci kez kaydedilmez.</p><p>${kind === 'expense' ? `${escape(pending.accountCode)} · ${money(pending.payload.amount)} · ${escape(pending.payload.description)}` : kind === 'transfer' ? `${escape(pending.sourceCode)} → ${escape(pending.targetCode)} · ${money(pending.payload.amount)} · Komisyon: ${money(pending.payload.commissionAmount || 0)}` : kind === 'account' ? `${escape(pending.payload.code)} · ${money(pending.payload.openingBalance)}` : kind === 'stock-count' ? `${escape(pending.productName)} · Sayılan: ${escape(pending.payload.countedQuantity)}` : ['supplier-payment', 'supplier-refund'].includes(kind) ? `${escape(pending.receiptNumber)} · ${money(pending.payload.amount)}` : ['payment', 'refund'].includes(kind) ? `${escape(pending.saleNumber)} · ${money(pending.payload.amount)}` : `${escape(pending.payload.lines.length)} ürün satırı`} · ${escape(kind === 'account' ? pending.payload.openingDate : pending.payload.operationDate)}${kind === 'sale' ? ` · Vade: ${escape(pending.payload.dueDate || 'Belirtilmedi')}` : ''}</p></div><footer class="modal-footer"><button class="button secondary" type="button" data-action="close-modal">Kapat</button><button class="button" type="submit">Kaydı kontrol et / tekrar dene</button></footer></form>`;
+    if (pending) modal.innerHTML = `<header class="modal-header"><div><h2 id="modal-title">${kind === 'expense' ? 'Gider' : kind === 'transfer' ? 'Transfer' : kind === 'account' ? 'Hesap açılışı' : kind === 'stock-count' ? 'Stok sayımı' : kind === 'supplier-refund' ? 'Tedarikçiden para iadesi' : kind === 'purchase-return' ? 'Alış iadesi' : kind === 'supplier-payment' ? 'Tedarikçi ödemesi' : kind === 'refund' ? 'Para iadesi' : kind === 'return' ? 'İade' : kind === 'payment' ? 'Tahsilat' : kind === 'sale' ? 'Satış' : 'Mal girişi'} sonucunu kontrol et</h2><p>Önceki isteğin sonucu henüz doğrulanmadı.</p></div></header><form data-form="${kind}"><div class="modal-body"><div class="form-error" role="alert"></div><p>Aynı işlemi güvenle tekrar göndererek sonucunu alabilirsin. İşlem ikinci kez kaydedilmez.</p><p>${kind === 'expense' ? `${escape(pending.accountCode)} · ${money(pending.payload.amount)} · ${escape(pending.payload.description)}` : kind === 'transfer' ? `${escape(pending.sourceCode)} → ${escape(pending.targetCode)} · ${money(pending.payload.amount)} · Komisyon: ${money(pending.payload.commissionAmount || 0)}` : kind === 'account' ? `${escape(pending.payload.code)} · ${money(pending.payload.openingBalance)}` : kind === 'stock-count' ? `${escape(pending.productName)} · Sayılan: ${escape(pending.payload.countedQuantity)}` : ['supplier-payment', 'supplier-refund'].includes(kind) ? `${escape(pending.receiptNumber)} · ${money(pending.payload.amount)}` : ['payment', 'refund'].includes(kind) ? `${escape(pending.saleNumber)} · ${money(pending.payload.amount)}` : `${escape(pending.payload.lines.length)} ürün satırı`} · ${escape(kind === 'account' ? pending.payload.openingDate : pending.payload.operationDate)}${kind === 'sale' ? pending.payload.immediatePayments ? ` · Karma ödeme · ${(pending.checkoutParts || pending.payload.immediatePayments).map(p => escape(`${({ Cash: 'Nakit', Card: 'Kart', Bank: 'Banka' })[p.method]} · ${p.accountCode || 'Seçilen hesap'} · ${money(p.amount)}`)).join(' / ')}` : pending.payload.immediatePayment ? ` · Peşin · ${escape(({ Cash: "Nakit", Card: "Kart", Bank: "Banka" })[pending.payload.immediatePayment.method] || pending.payload.immediatePayment.method)} · ${escape(pending.checkoutAccountCode || 'Seçilen hesap')}` : ` · Veresiye · Vade: ${escape(pending.payload.dueDate || 'Belirtilmedi')}` : ''}</p></div><footer class="modal-footer"><button class="button secondary" type="button" data-action="close-modal">Kapat</button><button class="button" type="submit">Kaydı kontrol et / tekrar dene</button></footer></form>`;
   }
   modal.showModal();
+  if (kind === 'collection' && !item.pending) { const form=modal.querySelector('[data-form=collection]'); updatePaymentAccounts(form); previewCollection(form); }
+  if (kind === 'party-opening' && !item.pending) updateOpeningForm(modal.querySelector('[data-form=party-opening]'), true);
+  if (kind === 'sale') updateSaleCheckout(modal.querySelector('[data-form="sale"]'));
 }
 function closeModal(force = false) {
   if (!force && modal.dataset.busy === 'true') return;
+  stopPriceMemory();
+  captureCurrentDraft();
+  saleDraftSession = null;
   stopSaleBarcode();
   clearSaleFile();
   if (modal.open) modal.close();
@@ -160,8 +178,8 @@ function closeModal(force = false) {
   modal.dataset.busy = 'false';
   state.modalItem = null;
 }
-modal.addEventListener('cancel', event => { if (modal.dataset.busy === 'true') event.preventDefault(); else stopSaleBarcode(); });
-modal.addEventListener('close', () => { if (!modal.open) clearSaleFile(); if (!modal.open) stopSaleBarcode(); if (!modal.open && modal.dataset.busy !== 'true') state.modalItem = null; });
+modal.addEventListener('cancel', event => { if (modal.dataset.busy === 'true') event.preventDefault(); else { captureCurrentDraft(); stopSaleBarcode(); } });
+modal.addEventListener('close', () => { if (!modal.open && saleDraftSession) { captureCurrentDraft(); saleDraftSession = null; } if (!modal.open) clearSaleFile(); if (!modal.open) stopSaleBarcode(); if (!modal.open && modal.dataset.busy !== 'true') state.modalItem = null; });
 modal.addEventListener('click', event => {
   if (event.target !== modal) return;
   const rect = modal.getBoundingClientRect();
@@ -262,6 +280,13 @@ document.addEventListener('click', async event => {
     const item = state.modalItem;
     await showAccount(item.account.id, Math.max(0, item.offset + (action === 'account-movements-next' ? item.limit : -item.limit)));
   }
+  else if (isOwner(state) && action === 'cash-count') await showCashCount(button.dataset.id);
+  else if (isOwner(state) && action === 'cash-count-pending') await showCashCount(pendingReceipt('cash-count')?.accountId);
+  else if (isOwner(state) && action === 'cash-count-day') await showCashCount(state.modalItem.preview.accountId, button.dataset.date);
+  else if (isOwner(state) && ['cash-count-prev','cash-count-next'].includes(action)) {
+    const item = state.modalItem;
+    await showCashCount(item.preview.accountId, item.preview.date, Math.max(0, item.history.offset + (action === 'cash-count-next' ? item.history.limit : -item.history.limit)));
+  }
   else if (isOwner(state) && action === 'new-account') openModal('account');
   else if (isOwner(state) && action === 'account-details') await showAccount(button.dataset.id);
   else if (isOwner(state) && (action === 'accounts-prev' || action === 'accounts-next')) await loadAccounts(Math.max(0, state.accounts.offset + (action === 'accounts-next' ? state.accounts.limit : -state.accounts.limit)));
@@ -305,6 +330,21 @@ document.addEventListener('click', async event => {
     const item = state.modalItem;
     await showStockMovements(item.product.id, { ...item.filters, offset: Math.max(0, item.result.offset + (action === 'stock-next' ? item.result.limit : -item.result.limit)) });
   }
+  else if (isOwner(state) && action === 'customer-collection') await showCollection(state.modalItem.id);
+  else if (isOwner(state) && action === 'collection-pending') await showCollection(pendingReceipt('collection')?.customerId);
+  else if (isOwner(state) && action === 'collection-again') await showCollection(button.dataset.customer);
+  else if (isOwner(state) && action === 'collection-details') await showCollectionDetails(button.dataset.customer,button.dataset.id);
+  else if (isOwner(state) && action === 'collection-auto') autoCollection();
+  else if (isOwner(state) && ['collection-prev','collection-next'].includes(action)) {
+    const item=state.modalItem; await showCollection(item.party.id,Math.max(0,item.history.offset+(action==='collection-next'?item.history.limit:-item.history.limit)));
+  }
+  else if (isOwner(state) && action === 'party-opening') await showPartyOpening(state.modalItem.id);
+  else if (isOwner(state) && action === 'party-opening-pending') await showPartyOpening(pendingReceipt('party-opening')?.partyId);
+  else if (isOwner(state) && action === 'opening-statement') await showStatement(state.modalItem.party.id);
+  else if (isOwner(state) && ['party-opening-prev','party-opening-next'].includes(action)) {
+    const item = state.modalItem;
+    await showPartyOpening(item.party.id, Math.max(0, item.data.offset + (action === 'party-opening-next' ? item.data.limit : -item.data.limit)));
+  }
   else if (isOwner(state) && action === 'party-contact') await showPartyContact(state.modalItem.id);
   else if (isOwner(state) && action === 'party-statement') await showStatement(state.modalItem.id);
   else if (isOwner(state) && action === 'statement-clear') await showStatement(state.modalItem.party.id);
@@ -313,11 +353,48 @@ document.addEventListener('click', async event => {
     const item = state.modalItem;
     await showStatement(item.party.id, { ...item.filters, offset: Math.max(0, item.result.offset + (action === 'statement-next' ? item.result.limit : -item.result.limit)) });
   }
-  else if (isOwner(state) && action === 'new-sale') openModal('sale');
-  else if (isOwner(state) && action === 'sale-file-share') showSaleFileShare();
-  else if (isOwner(state) && action === 'prepare-sale-file') await prepareSaleFile(button.dataset.format);
-  else if (isOwner(state) && action === 'share-sale-file') await shareSaleFile();
-  else if (isOwner(state) && action === 'file-whatsapp') window.open(whatsappTextUrl(state.modalItem.caption || 'Satış özeti', state.modalItem.phone), '_blank', 'noopener,noreferrer');
+  else if (canSell(state) && ['add-checkout-part', 'remove-checkout-part', 'checkout-fill-rest'].includes(action)) {
+    const form = button.closest('[data-form=sale]'); if (!form || form.dataset.busy === 'true') return;
+    if (action === 'add-checkout-part') {
+      if (form.querySelectorAll('[data-checkout-part]').length >= 10) { toast('En fazla 10 ödeme satırı ekleyebilirsiniz.', true); return; }
+      form.querySelector('[data-checkout-parts]').insertAdjacentHTML('beforeend', checkoutPaymentRow(++checkoutRowIndex));
+    } else if (action === 'remove-checkout-part') {
+      if (form.querySelectorAll('[data-checkout-part]').length > 1) button.closest('[data-checkout-part]').remove();
+    } else {
+      const row = button.closest('[data-checkout-part]'), total = currentSaleTotal(form);
+      if (total === null) { toast('Önce ürün miktar, fiyat ve iskontolarını kontrol edin.', true); return; }
+      const other = [...form.querySelectorAll('[data-checkout-part]')].filter(x => x !== row).reduce((sum, x) => sum + (amountCents(x.querySelector('[name=splitAmount]').value) ?? 0n), 0n);
+      row.querySelector('[name=splitAmount]').value = centsText(total > other ? total - other : 0n);
+    }
+    updateSaleCheckout(form);
+  }
+  else if (canSell(state) && action === 'sale-drafts') await showSaleDrafts();
+  else if (canSell(state) && action === 'fresh-sale') { clearDraftBackup(draftStore()); await showSaleForm({ fresh: true }); }
+  else if (canSell(state) && action === 'open-sale-draft') await showSaleForm({ id: button.dataset.id });
+  else if (canSell(state) && action === 'hold-sale-draft') await holdSaleDraft();
+  else if (canSell(state) && action === 'discard-sale-draft') await discardSaleDraft();
+  else if (canSell(state) && action === 'delete-sale-draft') {
+    if (pendingReceipt('sale')?.key === button.dataset.id) { toast('Önce satış sonucunu doğrulayın.', true); return; }
+    try { await draftStore().remove(button.dataset.id, Number(button.dataset.revision)); clearDraftBackup(draftStore(), button.dataset.id); await showSaleDrafts(); }
+    catch (error) { toast(error.message, true); }
+  }
+  else if (canSell(state) && action === 'draft-current-prices') {
+    const form = modal.querySelector('[data-form=sale]');
+    form?.querySelectorAll('[data-receipt-line]').forEach(row => {
+      const p = state.products.find(p => p.id === row.querySelector('[name=productId]').value && p.isActive); if (!p) return;
+      for (const key of ['unitPrice','taxRate','priceMode']) row.querySelector(`[name=${key}]`).value = p[key];
+      row.dataset.draftCatalog = JSON.stringify(catalogSnapshot(p));
+    });
+    previewReceipt();
+  }
+  else if (canSell(state) && action === 'repeat-sale') await repeatSaleAsDraft(button);
+  else if (canSell(state) && action === 'retry-last-price') await refreshRowPrice(button.closest('[data-receipt-line]'));
+  else if (canSell(state) && action === 'use-last-price') useLastCustomerPrice(button.closest('[data-receipt-line]'));
+  else if (canSell(state) && action === 'new-sale') await showSaleForm();
+  else if (canSell(state) && action === 'sale-file-share') showSaleFileShare();
+  else if (canSell(state) && action === 'prepare-sale-file') await prepareSaleFile(button.dataset.format);
+  else if (canSell(state) && action === 'share-sale-file') await shareSaleFile();
+  else if (canSell(state) && action === 'file-whatsapp') window.open(whatsappTextUrl(state.modalItem.caption || 'Satış özeti', state.modalItem.phone), '_blank', 'noopener,noreferrer');
   else if (isOwner(state) && action === 'sale-reminder') await showSaleReminder(button.dataset.id);
   else if (isOwner(state) && action === 'reminder-retry') await showSaleReminder(state.modalItem.id);
   else if (isOwner(state) && action === 'copy-reminder') await copyReminder();
@@ -328,27 +405,27 @@ document.addEventListener('click', async event => {
     const item = state.modalItem; await showReceivables({ ...item.filters, offset: Math.max(0, item.result.offset + (action === 'receivables-next' ? item.result.limit : -item.result.limit)) });
   }
   else if (isOwner(state) && action === 'receivable-sale') await showSaleDetails(button.dataset.id, button);
-  else if (isOwner(state) && action === 'barcode-find') await addSaleBarcode();
-  else if (isOwner(state) && action === 'barcode-camera') await startSaleCamera();
-  else if (isOwner(state) && action === 'barcode-stop') { barcodeCamera.stop(); barcodeStatus('Kamera kapatıldı. Barkodu elle girebilirsiniz.'); }
+  else if (canSell(state) && action === 'barcode-find') await addSaleBarcode();
+  else if (canSell(state) && action === 'barcode-camera') await startSaleCamera();
+  else if (canSell(state) && action === 'barcode-stop') { barcodeCamera.stop(); barcodeStatus('Kamera kapatıldı. Barkodu elle girebilirsiniz.'); }
   else if (isOwner(state) && action === 'sale-due-date') await showSaleDueDate(button.dataset.id || state.modalItem?.id);
-  else if (isOwner(state) && action === 'sale-details') await showSaleDetails(button.dataset.id, button);
+  else if (canSell(state) && action === 'sale-details') await showSaleDetails(button.dataset.id, button);
   else if (isOwner(state) && action === 'sale-shares') await showSaleShares(state.modalItem?.id || pendingReceipt('sale-share')?.saleId);
   else if (isOwner(state) && action === 'sale-shares-retry') await showSaleShares(state.modalItem.id);
   else if (isOwner(state) && action === 'revoke-sale-share') await revokeSaleShare(button.dataset.id);
   else if (isOwner(state) && action === 'copy-sale-share') await copySaleShare(button);
-  else if (isOwner(state) && action === 'new-refund') await showMoneyForm('refund');
-  else if (isOwner(state) && action === 'new-return') openModal('return', state.modalItem);
-  else if (isOwner(state) && action === 'new-payment') await showMoneyForm('payment');
+  else if (canRefund(state) && action === 'new-refund') await showMoneyForm('refund');
+  else if (canReturn(state) && action === 'new-return') openModal('return', state.modalItem);
+  else if (canCollect(state) && action === 'new-payment') await showMoneyForm('payment');
   else if (isOwner(state) && action === 'new-receipt') openModal('receipt');
   else if (isOwner(state) && action === 'receipt-details') await showReceiptDetails(button.dataset.id, button);
   else if (isOwner(state) && action === 'new-supplier-refund') await showSupplierRefundForm();
   else if (isOwner(state) && action === 'new-supplier-payment') await showMoneyForm('supplier-payment');
-  else if (isOwner(state) && action === 'add-receipt-line') {
+  else if (canSell(state) && action === 'add-receipt-line') {
     const region = modal.querySelector('#receipt-lines');
     if (region && region.children.length < 100) region.insertAdjacentHTML('beforeend', receiptRow(state, ++receiptRowIndex, modal.dataset.kind === 'sale'));
   }
-  else if (isOwner(state) && action === 'remove-receipt-line') {
+  else if (canSell(state) && action === 'remove-receipt-line') {
     if (modal.querySelectorAll('[data-receipt-line]').length > 1) { button.closest('[data-receipt-line]').remove(); previewReceipt(); }
   }
   else if (isOwner(state) && action === 'card-export') await exportCards(button);
@@ -358,6 +435,7 @@ document.addEventListener('click', async event => {
   else if (isOwner(state) && action === 'new-member') openModal('member');
   else if (action === 'product-details') await showProductDetails(button.dataset.id);
   else if (action === 'party-details') { const item = state.parties.find(item => item.id === button.dataset.id); if (item) openModal('party-details', item); }
+  else if (isOwner(state) && action === 'member-permissions') await showMemberPermissions(button.dataset.id);
   else if (isOwner(state) && action === 'remove-member') { const item = state.members.find(item => item.id === button.dataset.id); if (item) openModal('remove-member', item); }
   else if (isOwner(state) && action === 'reactivate-member') {
     const member = state.members.find(item => item.id === button.dataset.id);
@@ -474,8 +552,93 @@ function previewTransfer(form) {
     ? `Kaynak çıkışı: ${money(amount)} · Komisyon gideri: ${money(commission)} · Hedefe net giriş: ${money(Math.round((amount - commission) * 100) / 100)}`
     : 'Geçerli transfer ve komisyon tutarları girin.';
 }
+async function showSaleForm(options = {}) {
+  const tenantId = state.tenant?.tenantId, epoch = state.loadEpoch;
+  if (!tenantId || !canSell(state)) return;
+  if (pendingReceipt('sale')) { openModal('sale', { availableAccounts: [] }); return; }
+  try {
+    const store = draftStore(), backup = !options.fresh && !options.id ? readDraftBackup(store) : null;
+    const id = options.id || backup?.id;
+    const draft = id ? store.get(id) : null;
+    if (id) {
+      try {
+        const posted = await api.sale(tenantId, id);
+        if (state.tenant?.tenantId !== tenantId || state.loadEpoch !== epoch) return;
+        await store.complete(id); clearDraftBackup(store, id); toast('Bu sepet zaten satılmış. Mevcut satış açıldı.'); await refreshData(); await showSaleDetails(posted.id); return;
+      } catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error; }
+      if (!draft && (!backup || backup.revision > 0 || store.read().completed.includes(id))) { clearDraftBackup(store, id); toast('Sepet silinmiş veya kapanmış. Güncel listeyi kontrol edin.', true); await showSaleDrafts(); return; }
+    }
+    const accounts = []; let offset = 0;
+    while (canCollect(state) || canRefund(state)) {
+      const page = await api.saleAccounts(tenantId, offset); accounts.push(...page.entries);
+      if (!page.hasMore) break; offset += page.limit;
+    }
+    const [products, parties] = await Promise.all([api.products(tenantId), api.parties(tenantId)]);
+    if (state.tenant?.tenantId === tenantId && state.loadEpoch === epoch) {
+      state.products = products; state.parties = parties;
+      const latest = id ? store.get(id) : null;
+      if (id && !latest && (draft || store.read().completed.includes(id))) { clearDraftBackup(store, id); toast('Sepet artık mevcut değil. Güncel listeyi kontrol edin.', true); await showSaleDrafts(); return; }
+      if (options.repeatTemplate && !options.repeatCurrent?.()) return;
+      openModal('sale', { availableAccounts: accounts, draftId: id });
+      const form = modal.querySelector('[data-form=sale]');
+      if (form) { initialiseDraft(form, store, latest, backup); if (options.repeatTemplate) await seedRepeatDraft(form, options.repeatTemplate); refreshAllPrices(form); }
+    }
+  } catch (error) { if (!(await accessError(error))) toast(error.message, true); }
+}
+let checkoutRowIndex = 0;
+function updateSaleCheckout(form) {
+  if (!form?.isConnected || !modal.contains(form) || !form.elements.settlement) return;
+  const general = form.elements.customerId.value === 'general';
+  const busy = form.dataset.busy === 'true';
+  if (general) form.elements.settlement.value = 'Immediate';
+  else if (form.dataset.general === 'true') form.elements.settlement.value = 'Credit';
+  form.dataset.general = String(general);
+  form.elements.settlement.disabled = general || busy;
+  if (!canCredit(state)) form.elements.settlement.value = 'Immediate';
+  if (!canCollect(state)) form.elements.settlement.value = 'Credit';
+  form.elements.settlement.querySelector('[value=Credit]').disabled = !canCredit(state);
+  form.elements.settlement.querySelector('[value=Immediate]').disabled = !canCollect(state);
+  const immediate = form.elements.settlement.value === 'Immediate';
+  const payment = form.querySelector('[data-sale-payment]'); payment.hidden = !immediate;
+  const split = immediate && form.elements.splitPayment.checked;
+  form.elements.splitPayment.disabled = !immediate || busy;
+  form.querySelector('[data-single-checkout]').hidden = split;
+  form.querySelector('[data-split-checkout]').hidden = !split;
+  if (split && !form.querySelector('[data-checkout-part]')) {
+    form.querySelector('[data-checkout-parts]').innerHTML = checkoutPaymentRow(++checkoutRowIndex) + checkoutPaymentRow(++checkoutRowIndex, 'Card');
+  }
+  form.elements.method.disabled = !immediate || split || busy;
+  form.elements.accountId.disabled = !immediate || split || busy;
+  form.elements.accountId.required = immediate && !split;
+  form.elements.dueDate.disabled = immediate || busy;
+  if (immediate) form.elements.dueDate.value = '';
+  form.querySelector('[data-sale-due-date]').hidden = immediate;
+  if (immediate && !split) updatePaymentAccounts(form);
+  form.querySelectorAll('[name=splitAmount]').forEach(x => x.setCustomValidity(''));
+  const accounts = state.modalItem?.availableAccounts || [];
+  let minimum = '2000-01-01';
+  if (immediate && !split) minimum = accounts.find(x => x.id === form.elements.accountId.value)?.openingDate || minimum;
+  form.querySelectorAll('[data-checkout-part]').forEach(row => {
+    row.querySelectorAll('input, select, button').forEach(input => { input.disabled = !split || busy; });
+    const method = row.querySelector('[name=splitMethod]').value, kind = method === 'Cash' ? 'Cash' : method === 'Card' ? 'Pos' : 'Bank';
+    const select = row.querySelector('[name=splitAccountId]'), selected = select.value;
+    const matching = accounts.filter(x => x.kind === kind);
+    select.innerHTML = '<option value="">Hesap seçin</option>' + matching.map(x => `<option value="${escape(x.id)}">${escape(x.code)} · ${escape(x.name)}</option>`).join('');
+    if (matching.some(x => x.id === selected)) select.value = selected;
+    row.querySelector('[data-part-hint]').textContent = matching.length ? '' : 'Bu yöntem için önce Kasa ve banka bölümünde hesap oluşturun.';
+    const date = matching.find(x => x.id === select.value)?.openingDate;
+    if (split && date && date > minimum) minimum = date;
+  });
+  form.elements.operationDate.min = minimum;
+  form.querySelector('[data-checkout-hint]').textContent = form.elements.accountId.options.length < 2
+    ? 'Bu yöntem için hesap yok. Önce Kasa ve banka bölümünde uygun bir hesap oluşturun.'
+    : 'Nakit → kasa; kart → POS; banka → banka hesabı. İşlem tarihi hesabın açılışından önce olamaz.';
+  applySalePermissions(form);
+  previewReceipt();
+}
+
 async function showMoneyForm(kind) {
-  const tenantId = state.tenant?.tenantId; if (!tenantId || !isOwner(state)) return;
+  const tenantId = state.tenant?.tenantId; if (!tenantId || !(kind === 'payment' ? canCollect(state) : kind === 'refund' ? canRefund(state) : isOwner(state))) return;
   const item = state.modalItem; if (!item) return;
   if (pendingReceipt(kind)) { openModal(kind, item); return; }
   const origin = modal.dataset.kind;
@@ -483,8 +646,8 @@ async function showMoneyForm(kind) {
   if (button) button.disabled = true;
   try {
     const accounts = []; let offset = 0;
-    while (true) {
-      const page = await api.accounts(tenantId, offset); accounts.push(...page.entries);
+    while (canCollect(state) || canRefund(state)) {
+      const page = await api.saleAccounts(tenantId, offset); accounts.push(...page.entries);
       if (!page.hasMore) break; offset += page.limit;
     }
     if (state.tenant?.tenantId === tenantId && modal.open && modal.dataset.kind === origin && state.modalItem === item)
@@ -497,8 +660,8 @@ function updatePaymentAccounts(form) {
   const method = form.elements.method.value;
   const kind = method === 'Cash' ? 'Cash' : method === 'Bank' || form.dataset.form === 'supplier-payment' ? 'Bank' : 'Pos';
   const selected = select.value;
-  const accounts = (state.modalItem.availableAccounts || []).filter(x => x.kind === kind);
-  select.innerHTML = '<option value="">Hesap seçin</option>' + accounts.map(x => `<option value="${escape(x.id)}">${escape(x.code)} · ${escape(x.name)} (${escape(money(x.balance))})</option>`).join('');
+  const accounts = (state.modalItem?.availableAccounts || []).filter(x => x.kind === kind);
+  select.innerHTML = '<option value="">Hesap seçin</option>' + accounts.map(x => `<option value="${escape(x.id)}">${escape(x.code)} · ${escape(x.name)} ${typeof x.balance === 'number' ? '(' + escape(money(x.balance)) + ')' : ''}</option>`).join('');
   if (accounts.some(x => x.id === selected)) select.value = selected;
 }
 let accountsEpoch = 0;
@@ -756,7 +919,7 @@ function clearSaleFile() {
   saleFile = null;
 }
 function showSaleFileShare() {
-  const source = state.modalItem; if (!source || !isOwner(state)) return;
+  const source = state.modalItem; if (!source || !canSell(state)) return;
   const reminder = modal.dataset.kind === 'sale-reminder';
   const caption = reminder ? reminderText() : `${source.number} satış özeti`;
   if (reminder && !caption) return;
@@ -983,7 +1146,7 @@ async function submitSaleDueDate(form) {
 }
 
 async function showSaleDetails(id, button = null) {
-  if (!id || !isOwner(state)) return;
+  if (!id || !canSell(state)) return;
   const tenantId = state.tenant.tenantId;
   if (button) button.disabled = true;
   try {
@@ -1012,7 +1175,7 @@ function updateInitialStock(form) {
   if (!positive) form.elements.initialUnitCost.value = '';
 }
 
-document.addEventListener('change', event => { if (event.target.form?.dataset.form === 'expense' && event.target.name === 'accountId') { const account = state.modalItem?.availableAccounts.find(x => x.id === event.target.value); event.target.form.elements.operationDate.min = account?.openingDate || '2000-01-01'; } if (event.target.matches('[name=method]')) updatePaymentAccounts(event.target.form); if (event.target.form?.dataset.form === 'transfer') updateTransferAccounts(event.target.form); });
+document.addEventListener('change', event => { if (event.target.form?.dataset.form === 'sale' && ['customerId', 'settlement', 'method', 'accountId', 'splitPayment', 'splitMethod', 'splitAccountId'].includes(event.target.name)) updateSaleCheckout(event.target.form); if (event.target.form?.dataset.form === 'expense' && event.target.name === 'accountId') { const account = state.modalItem?.availableAccounts.find(x => x.id === event.target.value); event.target.form.elements.operationDate.min = account?.openingDate || '2000-01-01'; } if (event.target.matches('[name=method]')) updatePaymentAccounts(event.target.form); if (event.target.form?.dataset.form === 'transfer') updateTransferAccounts(event.target.form); });
 document.addEventListener('change', event => {
   const form = event.target.form;
   if (form?.dataset.form === 'card-import-preview' && event.target.name === 'file' && state.modalItem) {
@@ -1034,6 +1197,8 @@ document.addEventListener('input', event => {
   if (event.target.matches('[data-reminder-message]')) state.modalItem.draft = event.target.value;
   if (event.target.matches('[data-search]')) { state.search = event.target.value; updateResults(); }
   event.target.setCustomValidity?.('');
+  event.target.closest('[data-receipt-line]')?.querySelector('[name=discountValue]')?.setCustomValidity('');
+  if (event.target.form?.dataset.form === 'sale') event.target.form.querySelectorAll('[name=splitAmount]').forEach(x => x.setCustomValidity(''));
   if (event.target.closest('[data-form=receipt],[data-form=sale]')) previewReceipt();
   if (event.target.closest('[data-form=stock-count]')) previewStockCount();
   if (event.target.form?.dataset.form === 'product' && event.target.name === 'initialStockQuantity') updateInitialStock(event.target.form);
@@ -1044,10 +1209,12 @@ document.addEventListener('change', event => { if (event.target.form?.dataset.fo
     if (field) { field.hidden = service; const input = field.querySelector('input'); input.disabled = service; if (service) input.value = ''; }
     updateInitialStock(event.target.form);
   }
+  if (event.target.matches('[data-receipt-line] [name=discountKind]')) updateLineDiscount(event.target.closest('[data-receipt-line]'));
   if (event.target.matches('[data-receipt-line] [name=productId]')) {
     const product = state.products.find(x => x.id === event.target.value);
     if (product) {
       const row = event.target.closest('[data-receipt-line]');
+      row.dataset.draftCatalog = JSON.stringify(catalogSnapshot(product));
       row.querySelector('[name=taxRate]').value = product.taxRate;
       if (event.target.form.dataset.form === 'sale') {
         row.querySelector('[name=unitPrice]').value = product.unitPrice;
@@ -1069,6 +1236,12 @@ document.addEventListener('keydown', event => { if (event.key === 'Escape' && st
 function validatedPayload(form, kind) {
   const data = new FormData(form);
   const text = key => String(data.get(key) || '').trim();
+  if (kind === 'member-permissions') {
+    const cashier = text('role') === 'Cashier';
+    return { role: text('role'), version: state.modalItem.version, reason: text('reason'),
+      ...Object.fromEntries(['canCollectPayments','canSellOnCredit','canReturnSales','canRefundSales','canChangeSalePrices'].map(k => [k, cashier && data.has(k)])),
+      maxDiscountPercent: cashier ? Number(text('maxDiscountPercent')) : 0 };
+  }
   if (kind === 'product-status') return { isActive: !state.modalItem.isActive, version: state.modalItem.version, reason: text('reason') };
   if (kind === 'product-edit') {
     if (!text('name') || !text('reason')) { form.elements[!text('name') ? 'name' : 'reason'].setCustomValidity('Bu alan boş bırakılamaz.'); return null; }
@@ -1204,15 +1377,40 @@ function validatedPayload(form, kind) {
   if (kind === 'receipt' || kind === 'sale') {
     const pending = pendingReceipt(kind);
     if (pending) return pending.payload;
+    if (kind === 'sale' && (!validateDraftReview(form) || !validateSalePermissions(form))) return null;
     const lines = [...form.querySelectorAll('[data-receipt-line]')].map(row => {
       const value = name => row.querySelector(`[name=${name}]`).value;
-      return { productId: value('productId'), quantity: Number(value('quantity').replace(',', '.')), unitPrice: Number(value('unitPrice').replace(',', '.')), taxRate: Number(value('taxRate')), priceMode: value('priceMode') };
+      return { productId: value('productId'), quantity: Number(value('quantity').replace(',', '.')), unitPrice: Number(value('unitPrice').replace(',', '.')), taxRate: Number(value('taxRate')), priceMode: value('priceMode'), ...(kind === 'sale' ? { discountKind: value('discountKind'), discountValue: value('discountKind') === 'None' ? 0 : Number(value('discountValue').replace(',', '.')), discountReason: value('discountKind') === 'None' ? null : value('discountReason').trim() } : {}) };
     });
     if (lines.some(x => !Number.isFinite(x.quantity) || x.quantity <= 0 || x.quantity > 1000000 || !Number.isFinite(x.unitPrice) || x.unitPrice < 0 || x.unitPrice > 1000000000)) {
       const input = form.querySelector('[name=quantity]'); input.setCustomValidity('Miktar 0’dan büyük ve en fazla 1.000.000; fiyat en fazla 1.000.000.000 olmalıdır.'); return null;
     }
+    if (kind === 'sale') {
+      const invalidIndex = lines.findIndex(x => x.discountKind !== 'None' && (!Number.isFinite(x.discountValue) || x.discountValue <= 0 || Math.round(x.discountValue * 100) / 100 !== x.discountValue ||
+        (x.discountKind === 'Percentage' ? x.discountValue > 100 : x.discountValue > Math.round(x.quantity * x.unitPrice * 100) / 100) || !x.discountReason));
+      if (invalidIndex >= 0) {
+        const row = form.querySelectorAll('[data-receipt-line]')[invalidIndex];
+        row.querySelector(lines[invalidIndex].discountReason ? '[name=discountValue]' : '[name=discountReason]').setCustomValidity('Geçerli iskonto ve neden girin. Yüzde en fazla 100; tutar satır toplamını aşamaz.'); return null;
+      }
+    }
     if (kind === 'sale' && text('dueDate') && text('dueDate') < text('operationDate')) { form.elements.dueDate.setCustomValidity('Vade tarihi satış tarihinden önce olamaz.'); return null; }
-    return { [kind === 'sale' ? 'customerId' : 'supplierId']: text(kind === 'sale' ? 'customerId' : 'supplierId'), operationDate: text('operationDate'), reference: text('reference') || null, lines, ...(kind === 'sale' ? { dueDate: text('dueDate') || null } : {}) };
+    const general = kind === 'sale' && text('customerId') === 'general';
+    const immediate = kind === 'sale' && (general || text('settlement') === 'Immediate');
+    const split = immediate && form.elements.splitPayment.checked;
+    if (immediate && !split && !text('accountId')) { form.elements.accountId.setCustomValidity('Tahsilat hesabını seçin.'); return null; }
+    let immediatePayments = null;
+    if (split) {
+      const parts = [...form.querySelectorAll('[data-checkout-part]')];
+      const cents = parts.map(row => amountCents(row.querySelector('[name=splitAmount]').value));
+      const invalid = cents.findIndex(x => x === null || x <= 0n || x > 100000000000n);
+      if (invalid >= 0) { parts[invalid].querySelector('[name=splitAmount]').setCustomValidity('Pozitif, en fazla 1.000.000.000 TL ve iki ondalıklı tutar girin.'); return null; }
+      const total = currentSaleTotal(form), sum = cents.reduce((a,b) => a + b, 0n);
+      if (total === null || total <= 0n || sum !== total) {
+        parts[0].querySelector('[name=splitAmount]').setCustomValidity('Ödemelerin toplamı indirimli satış tutarına eşit olmalıdır.'); return null;
+      }
+      immediatePayments = parts.map((row,index) => ({ accountId: row.querySelector('[name=splitAccountId]').value, method: row.querySelector('[name=splitMethod]').value, amount: Number(centsText(cents[index])) }));
+    }
+    return { [kind === 'sale' ? 'customerId' : 'supplierId']: general ? '00000000-0000-0000-0000-000000000000' : text(kind === 'sale' ? 'customerId' : 'supplierId'), operationDate: text('operationDate'), reference: text('reference') || null, lines, ...(kind === 'sale' ? { dueDate: immediate ? null : text('dueDate') || null, useGeneralCustomer: general, immediatePayment: immediate && !split ? { accountId: text('accountId'), method: text('method') } : null, ...(split ? { immediatePayments } : {}) } : {}) };
   }
   if (kind === 'member') return { userId: text('userId') };
   return {};
@@ -1229,7 +1427,9 @@ function setFormBusy(form, busy) {
     submit.innerHTML = `<span class="spinner" aria-hidden="true"></span> ${label}`;
   }
   else if (submit?.dataset.original) submit.innerHTML = submit.dataset.original;
+  if (!busy && form.dataset.form === 'member-permissions') form.querySelector('[data-cashier-options]').disabled = form.elements.role.value !== 'Cashier';
   if (!busy && form.dataset.form === 'product') updateInitialStock(form);
+  if (!busy && form.dataset.form === 'sale') { updateSaleCheckout(form); form.querySelectorAll('[data-receipt-line]').forEach(updateLineDiscount); }
   if (modal.contains(form)) {
     modal.dataset.busy = String(busy);
     modal.querySelector('.modal-header button')?.toggleAttribute('disabled', busy);
@@ -1242,6 +1442,10 @@ document.addEventListener('submit', async event => {
   event.preventDefault();
   if (form.dataset.busy === 'true') return;
   const kind = form.dataset.form;
+  if (kind === 'collection') { await submitCollection(form); return; }
+  if (kind === 'party-opening') { await submitPartyOpening(form); return; }
+  if (kind === 'cash-count') { await submitCashCount(form); return; }
+  if (kind === 'cash-count-filter') { if (modal.dataset.busy === 'true') return; if (form.reportValidity()) await showCashCount(state.modalItem.preview.accountId, form.elements.date.value); return; }
   if (kind === 'sale-due-date') { await submitSaleDueDate(form); return; }
   if (kind === 'reminder-link') { if (form.reportValidity()) await addReminderLink(form); return; }
   if (kind === 'receivables-filter') { if (form.reportValidity()) await showReceivables({ filter: String(new FormData(form).get('filter') || 'All') }); return; }
@@ -1295,7 +1499,11 @@ document.addEventListener('submit', async event => {
   const countProductId = pendingReceipt(kind)?.productId || state.modalItem?.id;
   const countProductName = state.modalItem?.name;
   const supplierReceiptId = pendingReceipt(kind)?.receiptId || state.modalItem?.id;
+  if (kind === 'sale') captureCurrentDraft();
   setFormBusy(form, true);
+  const postingDraft = kind === 'sale' && !pendingReceipt('sale') ? await flushCurrentDraft().catch(error => { errorNode.textContent = error.message; return false; }) : null;
+  if (postingDraft === false) { setFormBusy(form, false); return; }
+  let alreadyPostedSaleId = null;
   let postedTransferId = null;
   let postedExpenseId = null;
   try {
@@ -1319,10 +1527,10 @@ document.addEventListener('submit', async event => {
       toast('İşletmen hazır. Hoş geldin!');
       await enterTenant(tenant);
     } else {
-      if (!tenantId || !isOwner(state)) throw new ApiError(403, 'Bu işlem için işletme sahibi olmalısın.');
+      if (!tenantId || !({ sale: canSell(state), payment: canCollect(state), return: canReturn(state), refund: canRefund(state) }[kind] ?? isOwner(state))) throw new ApiError(403, 'Bu işlem için yetkin yok.');
       if (['receipt', 'sale', 'payment', 'return', 'refund', 'supplier-payment', 'purchase-return', 'supplier-refund', 'stock-count', 'account', 'transfer', 'expense'].includes(kind)) {
         const previousPending = pendingReceipt(kind);
-        const pending = previousPending || { key: crypto.randomUUID(), payload, ...(kind === 'expense' ? { accountCode: state.modalItem.availableAccounts.find(x => x.id === payload.accountId)?.code } : {}), ...(kind === 'transfer' ? { sourceCode: state.modalItem.availableAccounts.find(x => x.id === payload.sourceAccountId)?.code, targetCode: state.modalItem.availableAccounts.find(x => x.id === payload.targetAccountId)?.code } : {}), ...(kind === 'stock-count' ? { productId: countProductId, productName: countProductName } : {}), ...(['supplier-payment', 'purchase-return', 'supplier-refund'].includes(kind) ? { receiptId: supplierReceiptId, receiptNumber: saleNumber } : {}), ...(['payment', 'return', 'refund'].includes(kind) ? { saleId: paymentSaleId, saleNumber } : {}) };
+        const pending = previousPending || { key: postingDraft?.id || crypto.randomUUID(), payload, ...(postingDraft ? { draftId: postingDraft.id } : {}), ...(kind === 'sale' && payload.immediatePayments ? { checkoutParts: payload.immediatePayments.map(p => ({ ...p, accountCode: state.modalItem.availableAccounts.find(x => x.id === p.accountId)?.code })) } : {}), ...(kind === 'sale' && payload.immediatePayment ? { checkoutAccountCode: state.modalItem.availableAccounts.find(x => x.id === payload.immediatePayment.accountId)?.code } : {}), ...(kind === 'expense' ? { accountCode: state.modalItem.availableAccounts.find(x => x.id === payload.accountId)?.code } : {}), ...(kind === 'transfer' ? { sourceCode: state.modalItem.availableAccounts.find(x => x.id === payload.sourceAccountId)?.code, targetCode: state.modalItem.availableAccounts.find(x => x.id === payload.targetAccountId)?.code } : {}), ...(kind === 'stock-count' ? { productId: countProductId, productName: countProductName } : {}), ...(['supplier-payment', 'purchase-return', 'supplier-refund'].includes(kind) ? { receiptId: supplierReceiptId, receiptNumber: saleNumber } : {}), ...(['payment', 'return', 'refund'].includes(kind) ? { saleId: paymentSaleId, saleNumber } : {}) };
         savePendingReceipt(pending, kind);
         try {
           if (kind === 'expense') postedExpenseId = (await api.postBusinessExpense(tenantId, pending.payload, pending.key)).id;
@@ -1335,11 +1543,19 @@ document.addEventListener('submit', async event => {
           else if (kind === 'refund') await api.recordRefund(tenantId, pending.saleId, pending.payload, pending.key);
           else if (kind === 'return') await api.createSaleReturn(tenantId, pending.saleId, pending.payload, pending.key);
           else if (kind === 'payment') await api.receivePayment(tenantId, pending.saleId, pending.payload, pending.key);
-          else await (kind === 'sale' ? api.createSale : api.receiveGoods)(tenantId, pending.payload, pending.key);
+          else if (kind === 'sale') {
+            try { await api.createSale(tenantId, pending.payload, pending.key); }
+            catch (error) {
+              if (!(pending.draftId && error instanceof ApiError && error.code === 'sale_conflict')) throw error;
+              alreadyPostedSaleId = (await api.sale(tenantId, pending.key)).id;
+            }
+            if (pending.draftId) await completeSaleDraft(pending.draftId);
+          }
+          else await api.receiveGoods(tenantId, pending.payload, pending.key);
           savePendingReceipt(null, kind);
         }
         catch (error) {
-          if (error instanceof ApiError && ((!previousPending && error.status >= 400 && error.status < 500 && error.status !== 409) || ['insufficient_stock', 'payment_exceeds_remaining', 'return_exceeds_quantity', 'purchase_return_exceeds_quantity', 'refund_exceeds_due', 'supplier_refund_exceeds_due', 'supplier_payment_exceeds_remaining', 'stock_changed', 'account_code_exists', 'insufficient_cash', 'account_required', 'insufficient_transfer_balance'].includes(error.code))) savePendingReceipt(null, kind);
+          if (error instanceof ApiError && ((!previousPending && error.status >= 400 && error.status < 500 && error.status !== 409) || ['insufficient_stock', 'payment_exceeds_remaining', 'return_exceeds_quantity', 'purchase_return_exceeds_quantity', 'refund_exceeds_due', 'supplier_refund_exceeds_due', 'supplier_payment_exceeds_remaining', 'stock_changed', 'account_code_exists', 'insufficient_cash', 'account_required', 'checkout_total_mismatch', 'insufficient_transfer_balance'].includes(error.code))) savePendingReceipt(null, kind);
           throw error;
         }
       }
@@ -1351,10 +1567,11 @@ document.addEventListener('submit', async event => {
       else if (kind === 'party-contact') await api.setPartyContact(tenantId, memberId, payload);
       else if (kind === 'party') await api.createParty(tenantId, payload);
       else if (kind === 'member') await api.addEmployee(tenantId, payload.userId);
+      else if (kind === 'member-permissions') await api.setSalesPermissions(tenantId, memberId, payload);
       else if (kind === 'remove-member') await api.deactivate(tenantId, memberId);
       closeModal(true);
-      toast(({ 'product-edit': 'Ürün kartı ve fiyatı kaydedildi.', 'product-status': 'Ürün durumu güncellendi.', 'party-contact': 'Cari iletişim bilgileri kaydedildi.', expense: 'Gider kaydedildi. Hesap bakiyesi güncellendi.', transfer: 'Transfer kaydedildi. İki hesabın bakiyesi güncellendi.', account: 'Hesap ve açılış bakiyesi kaydedildi.', 'product-barcode': 'Ürün barkodu kaydedildi.', 'stock-threshold': 'Minimum stok seviyesi kaydedildi.', 'stock-count': 'Stok sayımı kaydedildi. Stok miktarı güncellendi.', 'supplier-refund': 'Tedarikçiden para iadesi kaydedildi. Hesap ve cari bakiye güncellendi.', 'purchase-return': 'Alış iadesi kaydedildi. Stok ve tedarikçi bakiyesi güncellendi.', 'supplier-payment': 'Tedarikçi ödemesi kaydedildi. Kalan borç güncellendi.', refund: 'Para iadesi kaydedildi. Müşteriye geri ödenecek tutar güncellendi.', return: 'Satış iadesi kaydedildi. Stok ve müşteri bakiyesi güncellendi.', payment: 'Tahsilat kaydedildi. Kalan borç güncellendi.', sale: 'Satış kaydedildi. Stok ve müşteri borcu güncellendi.', receipt: 'Mal girişi kaydedildi. Stok ve tedarikçi borcu güncellendi.', product: 'Ürün kartı eklendi.', party: 'Cari kartı eklendi.', member: 'Çalışan ekibine eklendi.', 'remove-member': 'Çalışanın işletme erişimi kaldırıldı.' })[kind]);
-      if (state.tenant?.tenantId === tenantId) { await refreshData(); if (kind === 'party-contact') { const party = await api.party(tenantId, memberId); openModal('party-details', party); } if (kind === 'expense' && postedExpenseId) await showExpenseDetails(postedExpenseId); if (kind === 'transfer' && postedTransferId) await showTransferDetails(postedTransferId); if (['payment', 'return', 'refund'].includes(kind)) await showSaleDetails(paymentSaleId); if (['supplier-payment', 'purchase-return', 'supplier-refund'].includes(kind)) await showReceiptDetails(supplierReceiptId); if (kind === 'stock-count') await showStockMovements(countProductId); if (['stock-threshold', 'product-barcode', 'product-edit', 'product-status'].includes(kind)) await showProductDetails(thresholdProductId); }
+      toast(alreadyPostedSaleId ? 'Bu sepet başka sekmede satılmış. Mevcut satış açıldı.' : kind === 'sale' && (payload.immediatePayment || payload.immediatePayments) ? 'Peşin satış ve tahsilat kaydedildi. Stok ve hesap bakiyesi güncellendi.' : ({ 'member-permissions': 'Kasiyer yetkileri kaydedildi.', 'product-edit': 'Ürün kartı ve fiyatı kaydedildi.', 'product-status': 'Ürün durumu güncellendi.', 'party-contact': 'Cari iletişim bilgileri kaydedildi.', expense: 'Gider kaydedildi. Hesap bakiyesi güncellendi.', transfer: 'Transfer kaydedildi. İki hesabın bakiyesi güncellendi.', account: 'Hesap ve açılış bakiyesi kaydedildi.', 'product-barcode': 'Ürün barkodu kaydedildi.', 'stock-threshold': 'Minimum stok seviyesi kaydedildi.', 'stock-count': 'Stok sayımı kaydedildi. Stok miktarı güncellendi.', 'supplier-refund': 'Tedarikçiden para iadesi kaydedildi. Hesap ve cari bakiye güncellendi.', 'purchase-return': 'Alış iadesi kaydedildi. Stok ve tedarikçi bakiyesi güncellendi.', 'supplier-payment': 'Tedarikçi ödemesi kaydedildi. Kalan borç güncellendi.', refund: 'Para iadesi kaydedildi. Müşteriye geri ödenecek tutar güncellendi.', return: 'Satış iadesi kaydedildi. Stok ve müşteri bakiyesi güncellendi.', payment: 'Tahsilat kaydedildi. Kalan borç güncellendi.', sale: 'Satış kaydedildi. Stok ve müşteri borcu güncellendi.', receipt: 'Mal girişi kaydedildi. Stok ve tedarikçi borcu güncellendi.', product: 'Ürün kartı eklendi.', party: 'Cari kartı eklendi.', member: 'Çalışan ekibine eklendi.', 'remove-member': 'Çalışanın işletme erişimi kaldırıldı.' })[kind]);
+      if (state.tenant?.tenantId === tenantId) { await refreshData(); if (kind === 'party-contact') { const party = await api.party(tenantId, memberId); openModal('party-details', party); } if (alreadyPostedSaleId) await showSaleDetails(alreadyPostedSaleId); if (kind === 'expense' && postedExpenseId) await showExpenseDetails(postedExpenseId); if (kind === 'transfer' && postedTransferId) await showTransferDetails(postedTransferId); if (['payment', 'return', 'refund'].includes(kind)) await showSaleDetails(paymentSaleId); if (['supplier-payment', 'purchase-return', 'supplier-refund'].includes(kind)) await showReceiptDetails(supplierReceiptId); if (kind === 'stock-count') await showStockMovements(countProductId); if (['stock-threshold', 'product-barcode', 'product-edit', 'product-status'].includes(kind)) await showProductDetails(thresholdProductId); }
     }
   } catch (error) {
     if ((kind === 'login' || kind === 'register')) {
@@ -1362,6 +1579,7 @@ document.addEventListener('submit', async event => {
       else errorNode.textContent = error instanceof ApiError ? error.message : 'İşlem tamamlanamadı.';
     } else if (!(await accessError(error))) {
       errorNode.textContent = error instanceof ApiError ? error.message : 'İşlem tamamlanamadı. Lütfen tekrar deneyin.';
+      if (kind === 'member-permissions' && error instanceof ApiError && error.code === 'membership_changed') { setFormBusy(form, false); toast(error.message, true); await refreshData(); await showMemberPermissions(memberId); }
       if (kind === 'party-contact' && error instanceof ApiError && error.code === 'party_changed') { setFormBusy(form, false); toast(error.message, true); await refreshData(); await showPartyContact(memberId); }
       if (['product-barcode', 'product-edit', 'product-status'].includes(kind) && error instanceof ApiError && error.code === 'product_changed') {
         setFormBusy(form, false); toast(error.message, true); await refreshData(); const latest = await api.product(tenantId, thresholdProductId); openModal(kind, latest);
@@ -1420,7 +1638,7 @@ async function startSaleCamera() {
   if (!form || form.dataset.busy === 'true' || form.dataset.barcodeBusy === 'true' || pendingReceipt('sale')) return;
   const cameraButton = form.querySelector('[data-action=barcode-camera]'), region = form.querySelector('#barcode-camera-region');
   cameraButton.disabled = true; cameraButton.setAttribute('aria-expanded', 'true'); region.hidden = false;
-  const current = () => modal.open && modal.dataset.kind === 'sale' && form.isConnected && state.tenant?.tenantId === tenantId && state.loadEpoch === epoch && isOwner(state) && form.dataset.busy !== 'true';
+  const current = () => modal.open && modal.dataset.kind === 'sale' && form.isConnected && state.tenant?.tenantId === tenantId && state.loadEpoch === epoch && canSell(state) && form.dataset.busy !== 'true';
   await barcodeCamera.start(form.querySelector('#barcode-video'), {
     isCurrent: current,
     onStatus: message => { if (current()) barcodeStatus(message); },
@@ -1432,14 +1650,14 @@ async function startSaleCamera() {
 }
 async function addSaleBarcode() {
   const form = modal.querySelector('[data-form=sale]'), tenantId = state.tenant?.tenantId, epoch = state.loadEpoch;
-  if (!form || !tenantId || !isOwner(state) || form.dataset.busy === 'true' || form.dataset.barcodeBusy === 'true' || pendingReceipt('sale')) return;
+  if (!form || !tenantId || !canSell(state) || form.dataset.busy === 'true' || form.dataset.barcodeBusy === 'true' || pendingReceipt('sale')) return;
   const input = form.querySelector('#sale-barcode'), code = input.value.trim();
   if (!code || code.length > 128) { barcodeStatus('1–128 karakter arasında bir barkod girin.'); input.focus(); return; }
   barcodeCamera.stop();
   const token = ++barcodeLookup;
   barcodeAbort?.abort(); barcodeAbort = new AbortController();
   barcodeBusy(form, true); barcodeStatus('Barkod aranıyor…');
-  const current = () => token === barcodeLookup && epoch === state.loadEpoch && state.tenant?.tenantId === tenantId && modal.open && modal.dataset.kind === 'sale' && form.isConnected && isOwner(state);
+  const current = () => token === barcodeLookup && epoch === state.loadEpoch && state.tenant?.tenantId === tenantId && modal.open && modal.dataset.kind === 'sale' && form.isConnected && canSell(state);
   try {
     const product = await api.productByBarcode(tenantId, code, barcodeAbort.signal);
     if (!current()) return;
@@ -1471,6 +1689,7 @@ async function addSaleBarcode() {
     let hint = row.querySelector('.stock-hint');
     if (!hint) { hint = document.createElement('p'); hint.className = 'stock-hint muted small'; row.append(hint); }
     hint.textContent = product.kind === 'Stock' ? `Mevcut stok: ${product.stockQuantity ?? 0} ${product.unit}` : 'Hizmet · stoktan düşmez';
+    refreshRowPrice(row);
     previewReceipt(); input.value = '';
     barcodeStatus(`${product.sku} · ${product.name}: ${matching.length === 1 ? 'miktar 1 artırıldı' : `1 ${product.unit} eklendi`}. Satışı kaydetmeden önce kontrol edin.`);
   } catch (error) {
@@ -1489,11 +1708,11 @@ window.addEventListener('pagehide', clearSaleFile);
 
 let receiptRowIndex = 0;
 const pendingReceipts = new Map();
-function pendingKey(kind = 'receipt') { return state.user && state.tenant ? `islek.${kind === 'reminder' ? 'pendingReminder' : kind === 'sale-due-date' ? 'pendingSaleDueDate' : kind === 'sale-share' ? 'pendingSaleShare' : kind === 'expense' ? 'pendingExpense' : kind === 'transfer' ? 'pendingTransfer' : kind === 'account' ? 'pendingAccount' : kind === 'stock-count' ? 'pendingStockCount' : kind === 'supplier-refund' ? 'pendingSupplierRefund' : kind === 'purchase-return' ? 'pendingPurchaseReturn' : kind === 'supplier-payment' ? 'pendingSupplierPayment' : kind === 'refund' ? 'pendingRefund' : kind === 'return' ? 'pendingReturn' : kind === 'payment' ? 'pendingPayment' : kind === 'sale' ? 'pendingSale' : 'pendingReceipt'}.${state.user.userId}.${state.tenant.tenantId}` : null; }
+function pendingKey(kind = 'receipt') { return state.user && state.tenant ? `islek.${kind === 'collection' ? 'pendingCollection' : kind === 'party-opening' ? 'pendingPartyOpening' : kind === 'cash-count' ? 'pendingCashCount' : kind === 'reminder' ? 'pendingReminder' : kind === 'sale-due-date' ? 'pendingSaleDueDate' : kind === 'sale-share' ? 'pendingSaleShare' : kind === 'expense' ? 'pendingExpense' : kind === 'transfer' ? 'pendingTransfer' : kind === 'account' ? 'pendingAccount' : kind === 'stock-count' ? 'pendingStockCount' : kind === 'supplier-refund' ? 'pendingSupplierRefund' : kind === 'purchase-return' ? 'pendingPurchaseReturn' : kind === 'supplier-payment' ? 'pendingSupplierPayment' : kind === 'refund' ? 'pendingRefund' : kind === 'return' ? 'pendingReturn' : kind === 'payment' ? 'pendingPayment' : kind === 'sale' ? 'pendingSale' : 'pendingReceipt'}.${state.user.userId}.${state.tenant.tenantId}` : null; }
 function pendingReceipt(kind = 'receipt') {
   const key = pendingKey(kind); if (!key) return null;
   if (pendingReceipts.has(key)) return pendingReceipts.get(key);
-  try { const value = JSON.parse(sessionStorage.getItem(key) || 'null'); if (value?.key && (kind === 'reminder' ? value.saleId && [1, 7, 30].includes(value.payload?.days) : kind === 'sale-due-date' ? value.saleId && Number.isInteger(value.payload?.expectedRevision) && typeof value.payload?.reason === 'string' : kind === 'sale-share' ? value.saleId && [1, 7, 30].includes(value.payload?.days) : kind === 'expense' ? value.payload?.accountId && typeof value.payload?.amount === 'number' && typeof value.payload?.description === 'string' : kind === 'transfer' ? value.payload?.sourceAccountId && value.payload?.targetAccountId && typeof value.payload?.amount === 'number' : kind === 'account' ? typeof value.payload?.openingBalance === 'number' && typeof value.payload?.code === 'string' : kind === 'stock-count' ? value.productId && typeof value.payload?.countedQuantity === 'number' : ['supplier-payment', 'supplier-refund'].includes(kind) ? value.receiptId && typeof value.payload?.amount === 'number' : ['payment', 'refund'].includes(kind) ? value.saleId && typeof value.payload?.amount === 'number' : Array.isArray(value?.payload?.lines) && (kind !== 'return' || value.saleId) && (kind !== 'purchase-return' || value.receiptId))) { pendingReceipts.set(key, value); return value; } } catch { /* Depolama kapalı olabilir. */ }
+  try { const value = JSON.parse(sessionStorage.getItem(key) || 'null'); if (value?.key && (kind === 'collection' ? value.customerId && Array.isArray(value.payload?.allocations) : kind === 'party-opening' ? value.partyId && typeof value.payload?.balance === 'number' : kind === 'cash-count' ? value.accountId && typeof value.payload?.countedAmount === 'number' && typeof value.payload?.movementRevision === 'string' : kind === 'reminder' ? value.saleId && [1, 7, 30].includes(value.payload?.days) : kind === 'sale-due-date' ? value.saleId && Number.isInteger(value.payload?.expectedRevision) && typeof value.payload?.reason === 'string' : kind === 'sale-share' ? value.saleId && [1, 7, 30].includes(value.payload?.days) : kind === 'expense' ? value.payload?.accountId && typeof value.payload?.amount === 'number' && typeof value.payload?.description === 'string' : kind === 'transfer' ? value.payload?.sourceAccountId && value.payload?.targetAccountId && typeof value.payload?.amount === 'number' : kind === 'account' ? typeof value.payload?.openingBalance === 'number' && typeof value.payload?.code === 'string' : kind === 'stock-count' ? value.productId && typeof value.payload?.countedQuantity === 'number' : ['supplier-payment', 'supplier-refund'].includes(kind) ? value.receiptId && typeof value.payload?.amount === 'number' : ['payment', 'refund'].includes(kind) ? value.saleId && typeof value.payload?.amount === 'number' : Array.isArray(value?.payload?.lines) && (kind !== 'return' || value.saleId) && (kind !== 'purchase-return' || value.receiptId))) { pendingReceipts.set(key, value); return value; } } catch { /* Depolama kapalı olabilir. */ }
   return null;
 }
 function savePendingReceipt(value, kind = 'receipt') {
@@ -1509,14 +1728,533 @@ function previewStockCount() {
   region.textContent = Number.isFinite(difference) ? `${difference === 0 ? 'Fark yok' : `${format(Math.abs(difference))} ${state.modalItem.unit} ${difference < 0 ? 'eksik' : 'fazla'}`} · Kayıt sonrası stok: ${format(quantity)} ${state.modalItem.unit}` : 'Sayılan miktarı girin.';
 }
 
+function updateLineDiscount(row) {
+  const fields = row.querySelector('[data-line-discount]'); if (!fields) return;
+  const kind = row.querySelector('[name=discountKind]').value, active = kind !== 'None';
+  fields.hidden = !active;
+  fields.querySelectorAll('input').forEach(input => { input.disabled = !active; input.required = active; if (!active) { input.value = ''; input.setCustomValidity(''); } });
+}
+function currentSaleTotal(form) {
+  return saleTotalCents([...form.querySelectorAll('[data-receipt-line]')].map(row => Object.fromEntries(
+    ['quantity','unitPrice','taxRate','priceMode','discountKind','discountValue'].map(name => [name, row.querySelector(`[name=${name}]`).value]))));
+}
 function previewReceipt() {
   const region = modal.querySelector('#receipt-preview'); if (!region) return;
+  if (modal.dataset.kind === 'sale') captureCurrentDraft();
   let total = 0;
   modal.querySelectorAll('[data-receipt-line]').forEach(row => {
     const value = name => row.querySelector(`[name=${name}]`).value;
-    const amount = Math.round(Number(value('quantity').replace(',', '.')) * Number(value('unitPrice').replace(',', '.')) * 100) / 100;
+    let amount = Math.round(Number(value('quantity').replace(',', '.')) * Number(value('unitPrice').replace(',', '.')) * 100) / 100;
+    if (modal.dataset.kind === 'sale') { const discount = Number(value('discountValue').replace(',', '.')); const kind = value('discountKind'); if (kind !== 'None' && Number.isFinite(discount)) amount = Math.max(0, amount - (kind === 'Percentage' ? Math.round(amount * discount) / 100 : discount)); }
     total += value('priceMode') === 'TaxInclusive' ? amount : amount + Math.round(amount * Number(value('taxRate'))) / 100;
   });
+  if (modal.dataset.kind === 'sale') {
+    const form = modal.querySelector('[data-form=sale]'), cents = currentSaleTotal(form);
+    total = Number(cents ?? 0n) / 100;
+    if (form.elements.settlement?.value === 'Immediate') {
+      region.textContent = `Peşin tahsil edilecek tahmini toplam: ${money(total)} · Satıştan kalan borç: ${money(0)}`;
+      if (form.elements.splitPayment.checked) {
+        const sum = [...form.querySelectorAll('[name=splitAmount]')].reduce((value, input) => value + (amountCents(input.value) ?? 0n), 0n);
+        const difference = (cents ?? 0n) - sum;
+        form.querySelector('[data-split-preview]').textContent = `Ödemeler toplamı: ${money(Number(sum)/100)} · ${difference >= 0n ? 'Kalan' : 'Fazla ödeme'}: ${money(Number(difference < 0n ? -difference : difference)/100)}`;
+      }
+      return;
+    }
+  }
   region.textContent = `${modal.dataset.kind === 'sale' ? 'Müşteriye' : 'Tedarikçiye'} eklenecek tahmini borç: ${money(Number.isFinite(total) ? total : 0)}`;
 }
+function draftStore() { return new DraftStore(state.user.userId, state.tenant.tenantId); }
+function draftBackupKey(store) { return `${store.key}.current`; }
+function readDraftBackup(store) { try { return JSON.parse(sessionStorage.getItem(draftBackupKey(store)) || 'null'); } catch { return null; } }
+function draftFingerprint(value) { return JSON.stringify([String(value.title || 'Satış sepeti').trim() || 'Satış sepeti', value.status || 'Active', value.content]); }
+function writeDraftBackup(s) {
+  try {
+    const old = readDraftBackup(s.store);
+    if (saleDraftSession !== s && old?.id !== s.id) return;
+    sessionStorage.setItem(draftBackupKey(s.store), JSON.stringify({ id: s.id, revision: s.revision, title: s.title, status: s.status, content: s.content, inFlight: s.inFlight }));
+    s.backupOK = true;
+  } catch { s.backupOK = false; }
+}
+function clearDraftBackup(store, id) { try { if (!id || readDraftBackup(store)?.id === id) sessionStorage.removeItem(draftBackupKey(store)); } catch { /* Persisted list is still available. */ } }
+function draftStatus(s, message, error = false) {
+  if (saleDraftSession !== s || !s.form.isConnected) return;
+  const node = s.form.querySelector('[data-draft-status]'); if (!node) return;
+  node.textContent = message; node.dataset.error = String(error);
+}
+function captureCurrentDraft() {
+  const s = saleDraftSession;
+  if (!s || s.restoring || s.completed || s.conflicted || !s.form.isConnected || pendingReceipt('sale') ||
+      state.user?.userId !== s.userId || state.tenant?.tenantId !== s.tenantId || s.form.dataset.busy === 'true') return;
+  s.content = captureSaleForm(s.form, state.products); s.title = s.form.elements.draftTitle.value.trim();
+  if (!s.revision && !meaningful(s.content, s.title)) return;
+  reviewCurrentDraft();
+  if (draftFingerprint(s) === s.base) return;
+  s.dirty = true; writeDraftBackup(s);
+  void persistDraft(s).catch(() => {});
+}
+async function persistDraft(s) {
+  if (s.work) return s.work;
+  if (s.conflicted) throw new DraftConflict('Sepet başka bir sekmede değişti. Sepetler listesinden tekrar açın.');
+  s.work = (async () => {
+    while (s.dirty && !s.completed) {
+      if (s.conflicted) throw new DraftConflict('Sepet başka sekmede değişti.');
+      const candidate = { id: s.id, title: s.title, status: s.status, content: structuredClone(s.content) };
+      const fingerprint = draftFingerprint(candidate);
+      s.dirty = false; s.inFlight = fingerprint; writeDraftBackup(s); draftStatus(s, 'Sepet kaydediliyor…');
+      try {
+        const saved = await s.store.save(candidate, s.revision);
+        s.revision = saved.revision; s.base = fingerprint; s.inFlight = null; s.error = null;
+        writeDraftBackup(s); draftStatus(s, 'Taslak bu tarayıcıda kaydedildi. Stok ayrılmadı.');
+      } catch (error) {
+        s.dirty = true; s.error = error; s.conflicted = error instanceof DraftConflict;
+        draftStatus(s, error.message, true); throw error;
+      }
+    }
+  })();
+  try { await s.work; } finally { s.work = null; }
+}
+function reviewCurrentDraft() {
+  const s = saleDraftSession; if (!s?.wasRestored || !s.form.isConnected || s.restoring) return { errors: [], changes: [] };
+  const review = draftReview(captureSaleForm(s.form, state.products), state.products, state.parties);
+  const signature = JSON.stringify(review);
+  if (signature !== s.reviewSignature) {
+    s.reviewSignature = signature; s.form.elements.draftReviewed.checked = false;
+    s.form.elements.draftReviewed.setCustomValidity('');
+    s.form.querySelector('[data-draft-warnings]').innerHTML = (s.form.dataset.repeatSource ? `<p>${escape(s.form.dataset.repeatSource)} satışından yeni sepet açıldı. Orijinal miktarlar güncel fiyatlarla aktarıldı; eski ödeme, vade ve iskontolar taşınmadı.</p>` : '<p>Sepet geri açıldı. Güncel bilgileri kontrol edip kaydedin.</p>') + [...review.errors, ...review.changes].map(x => `<p>${escape(x)}</p>`).join('');
+  }
+  s.form.querySelector('[data-draft-review]').hidden = false;
+  s.form.querySelector('[data-draft-price-review]').hidden = review.changes.length === 0 && !salePriceMismatch(s.form);
+  return review;
+}
+function validateDraftReview(form) {
+  const s = saleDraftSession;
+  if (s?.conflicted) { form.querySelector('.form-error').textContent = 'Sepet başka bir sekmede değişti. Sepetler listesinden güncel kaydı açın.'; return false; }
+  const review = reviewCurrentDraft();
+  if (review.errors.length) { form.querySelector('.form-error').textContent = review.errors.join(' '); return false; }
+  if (review.changes.length && !form.elements.draftReviewed.checked) {
+    form.elements.draftReviewed.setCustomValidity('Değişen kart bilgilerini kontrol edin veya güncel fiyatları uygulayın.'); form.reportValidity(); return false;
+  }
+  form.elements.draftReviewed?.setCustomValidity(''); return true;
+}
+async function flushCurrentDraft() {
+  captureCurrentDraft(); const s = saleDraftSession;
+  if (!s) return null;
+  if (s.conflicted) throw new DraftConflict('Sepet başka bir sekmede değişti. Sepetler listesinden güncel kaydı açın.');
+  await persistDraft(s);
+  return s;
+}
+async function showSaleDrafts() {
+  if (!canSell(state)) return;
+  try { if (!saleDraftSession?.conflicted) await flushCurrentDraft(); } catch (error) { toast(error.message, true); }
+  try { const store = draftStore(); openModal('sale-drafts', { entries: store.list(), pendingId: pendingReceipt('sale')?.key }); }
+  catch (error) { openModal('sale-drafts', { entries: [], error: error.message }); }
+}
+async function holdSaleDraft() {
+  const s = saleDraftSession; if (!s) return;
+  captureCurrentDraft();
+  if (!meaningful(s.content, s.title)) { toast('Bekletmek için sepete ürün veya müşteri bilgisi girin.', true); return; }
+  setFormBusy(s.form, true);
+  try {
+    await persistDraft(s); s.status = 'Held'; s.dirty = true; await persistDraft(s);
+    s.completed = true; clearDraftBackup(s.store, s.id); closeModal(true); await showSaleForm({ fresh: true });
+    toast('Sepet bekletildi. Sepetler listesinden tekrar açabilirsiniz.');
+  } catch (error) { draftStatus(s, error.message, true); }
+  finally { if (s.form.isConnected) setFormBusy(s.form, false); }
+}
+async function discardSaleDraft() {
+  const s = saleDraftSession; if (!s) { closeModal(); return; }
+  setFormBusy(s.form, true);
+  try {
+    if (s.work) await s.work;
+    if (s.revision) await s.store.remove(s.id, s.revision);
+    s.completed = true; clearDraftBackup(s.store, s.id); closeModal(true);
+  } catch (error) { draftStatus(s, error.message, true); }
+  finally { if (s.form.isConnected) setFormBusy(s.form, false); }
+}
+function initialiseDraft(form, store, draft, backup) {
+  const s = { store, id: draft?.id || backup?.id || crypto.randomUUID(), revision: draft?.revision || 0, title: draft?.title || '', status: 'Active',
+    content: null, base: null, inFlight: null, dirty: false, completed: false, conflicted: false, restoring: true,
+    form, userId: state.user.userId, tenantId: state.tenant.tenantId, wasRestored: Boolean(draft || backup), backupOK: true };
+  saleDraftSession = s;
+  let source = draft?.content;
+  if (backup) {
+    const sameVersion = draft ? backup.revision === draft.revision || backup.inFlight === draftFingerprint(draft) : backup.revision === 0;
+    if (sameVersion) { source = backup.content; s.title = backup.title || ''; }
+    else toast('Sepetin başka sekmede güncellenmiş hali açıldı; eski yerel değişiklikler uygulanmadı.', true);
+  }
+  if (source) restoreSaleForm(form, source, s.title);
+  s.restoring = false;
+  s.content = captureSaleForm(form, state.products); s.title = form.elements.draftTitle.value.trim();
+  s.base = draft && !backup ? draftFingerprint({ title: s.title, status: 'Active', content: s.content }) : null;
+  reviewCurrentDraft();
+  if (s.wasRestored) writeDraftBackup(s);
+  draftStatus(s, s.wasRestored ? 'Sepet geri açıldı. Fiyat ve stok bilgilerini kontrol edin.' : 'Bu tarayıcıda otomatik saklanır; stok ayırmaz.');
+  captureCurrentDraft();
+}
+function restoreSaleForm(form, data, title) {
+  const put = (name, value) => { if (form.elements[name]) form.elements[name].value = String(value ?? ''); };
+  if (data.repeatSource) form.dataset.repeatSource = String(data.repeatSource); else delete form.dataset.repeatSource;
+  put('draftTitle', title);
+  for (const name of ['customerId','settlement','operationDate','dueDate','reference','method']) put(name, data[name]);
+  if (data.customerId && form.elements.customerId.value !== data.customerId) {
+    form.elements.customerId.add(new Option('Müşteri artık listede yok', String(data.customerId))); put('customerId', data.customerId);
+  }
+  form.querySelector('#receipt-lines').innerHTML = '';
+  for (const saved of data.lines) {
+    form.querySelector('#receipt-lines').insertAdjacentHTML('beforeend', receiptRow(state, ++receiptRowIndex, true));
+    const row = form.querySelector('[data-receipt-line]:last-child'), select = row.querySelector('[name=productId]');
+    if (saved.productId && ![...select.options].some(x => x.value === saved.productId)) select.add(new Option(`${saved.catalog?.name || 'Ürün'} · Kullanılamıyor`, String(saved.productId)));
+    for (const name of ['productId','quantity','unitPrice','taxRate','priceMode','discountKind','discountValue','discountReason']) row.querySelector(`[name=${name}]`).value = String(saved[name] ?? '');
+    row.dataset.draftCatalog = JSON.stringify(saved.catalog || null); updateLineDiscount(row);
+    const product = state.products.find(p => p.id === saved.productId);
+    if (product) { const hint = document.createElement('p'); hint.className = 'stock-hint muted small'; hint.textContent = product.kind === 'Stock' ? `Mevcut stok: ${product.stockQuantity ?? 0} ${product.unit}` : 'Hizmet · stoktan düşmez'; row.append(hint); }
+  }
+  form.elements.dueDate.min = form.elements.operationDate.value || '2000-01-01';
+  form.elements.splitPayment.checked = Boolean(data.splitPayment);
+  const parts = form.querySelector('[data-checkout-parts]'); parts.innerHTML = '';
+  for (const payment of data.payments) {
+    parts.insertAdjacentHTML('beforeend', checkoutPaymentRow(++checkoutRowIndex));
+    const row = parts.lastElementChild;
+    row.querySelector('[name=splitMethod]').value = payment.method; row.querySelector('[name=splitAmount]').value = payment.amount;
+  }
+  updateSaleCheckout(form); put('accountId', data.accountId);
+  [...parts.children].forEach((row, index) => { row.querySelector('[name=splitAccountId]').value = data.payments[index]?.accountId || ''; });
+  updateSaleCheckout(form); previewReceipt();
+}
+async function completeSaleDraft(id) {
+  const s = saleDraftSession;
+  if (s?.id === id) s.completed = true;
+  try { const store = draftStore(); await store.complete(id); clearDraftBackup(store, id); }
+  catch { toast('Satış kaydedildi; yerel taslak temizlenemedi. Sepeti tekrar açarsanız mevcut satış gösterilir.', true); }
+}
+window.addEventListener('beforeunload', event => {
+  captureCurrentDraft();
+  if (saleDraftSession?.dirty && !saleDraftSession.backupOK) { event.preventDefault(); event.returnValue = ''; }
+});
+window.addEventListener('storage', event => {
+  const s = saleDraftSession;
+  if (!s || event.key !== s.store.key || !s.revision || s.completed) return;
+  try { if (s.store.get(s.id)?.revision !== s.revision) { s.conflicted = true; draftStatus(s, 'Sepet başka bir sekmede değişti veya kapandı. Sepetler listesinden tekrar açın.', true); } }
+  catch (error) { draftStatus(s, error.message, true); }
+});
+
 boot();
+
+async function showMemberPermissions(id) {
+  const tenantId = state.tenant?.tenantId; if (!tenantId || !isOwner(state)) return;
+  try {
+    const [members, history] = await Promise.all([api.members(tenantId), api.salesPermissionHistory(tenantId, id)]);
+    if (state.tenant?.tenantId !== tenantId || !isOwner(state)) return;
+    const item = members.find(x => x.id === id);
+    if (item?.isActive && item.role !== 'Owner') openModal('member-permissions', { ...item, history });
+  } catch (error) { if (!(await accessError(error))) toast(error.message, true); }
+}
+function applySalePermissions(form) {
+  const busy = form.dataset.busy === 'true';
+  form.querySelectorAll('[data-receipt-line]').forEach(row => {
+    row.querySelectorAll('[data-action=use-last-price]').forEach(button => { button.disabled = busy || !canPrice(state) || row.priceMemory?.last.canApplyEffectiveUnitPrice === false; });
+    for (const name of ['unitPrice','taxRate','priceMode']) row.querySelector(`[name=${name}]`).disabled = busy || !canPrice(state);
+    const select = row.querySelector('[name=discountKind]');
+    select.disabled = busy || (discountLimit(state) === 0 && select.value === 'None');
+    [...select.options].forEach(x => { x.disabled = x.value !== 'None' && discountLimit(state) === 0; });
+  });
+}
+function salePriceMismatch(form) {
+  return !canPrice(state) && [...form.querySelectorAll('[data-receipt-line]')].some(row => {
+    const value = k => row.querySelector(`[name=${k}]`).value;
+    const p = state.products.find(x => x.id === value('productId'));
+    return p && (Number(value('unitPrice').replace(',', '.')) !== p.unitPrice || Number(value('taxRate')) !== p.taxRate || value('priceMode') !== p.priceMode);
+  });
+}
+function validateSalePermissions(form) {
+  let error = '';
+  if (salePriceMismatch(form)) error = 'Fiyat değiştirme yetkin yok. Güncel fiyatları uygula veya sepeti yeniden oluştur.';
+  const immediate = form.elements.customerId.value === 'general' || form.elements.settlement.value === 'Immediate';
+  if (immediate ? !canCollect(state) : !canCredit(state)) error = 'Bu satış şekli için yetkin yok.';
+  form.querySelectorAll('[data-receipt-line]').forEach(row => {
+    const v = k => row.querySelector(`[name=${k}]`).value.replace(',', '.');
+    const kind = v('discountKind'), discount = Number(v('discountValue'));
+    const base = saleTotalCents([{ quantity: v('quantity'), unitPrice: v('unitPrice'), taxRate: '0', priceMode: 'TaxInclusive', discountKind: 'None', discountValue: '0' }]);
+    const discountCents = amountCents(v('discountValue')), cap = amountCents(String(discountLimit(state)));
+    if ((kind === 'Percentage' && discount > discountLimit(state)) || (kind === 'Amount' && base !== null && discountCents !== null && cap !== null && discountCents * 10000n > base * cap)) error = `İskonto yetkin en fazla %${discountLimit(state)}. Sepetteki iskontoyu düzelt.`;
+  });
+  if (error) form.querySelector('.form-error').textContent = error;
+  return !error;
+}
+document.addEventListener('change', event => {
+  const form = event.target.form;
+  if (form?.dataset.form === 'member-permissions' && event.target.name === 'role') {
+    const cashier = form.elements.role.value === 'Cashier';
+    form.querySelector('[data-cashier-options]').disabled = !cashier;
+    if (!cashier) { form.querySelectorAll('input[type=checkbox]').forEach(x => { x.checked = false; }); form.elements.maxDiscountPercent.value = '0'; }
+    else if (!form.elements.canCollectPayments.checked && !form.elements.canSellOnCredit.checked) form.elements.canCollectPayments.checked = true;
+  }
+  if (form?.dataset.form === 'sale') applySalePermissions(form);
+});
+
+let cashCountEpoch = 0;
+async function showCashCount(accountId, date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul' }).format(new Date()), offset = 0) {
+  const tenantId = state.tenant?.tenantId, load = state.loadEpoch, epoch = ++cashCountEpoch;
+  if (!accountId || !tenantId || !isOwner(state) || modal.dataset.busy === 'true') return;
+  const pending = pendingReceipt('cash-count');
+  if (pending) { openModal('cash-count', { pending }); return; }
+  try {
+    const [preview, history] = await Promise.all([api.cashCountPreview(tenantId, accountId, date), api.cashCountHistory(tenantId, accountId, offset)]);
+    if (epoch === cashCountEpoch && load === state.loadEpoch && state.tenant?.tenantId === tenantId && isOwner(state)) openModal('cash-count', { preview, history });
+  } catch (error) { if (!(await accessError(error))) toast(error.message, true); }
+}
+function previewCashDifference(form) {
+  const cents = amountCents(form.elements.countedAmount.value), expected = amountCents(String(state.modalItem?.preview?.expectedAmount));
+  const node = form.querySelector('[data-cash-difference]'); if (!node) return;
+  const difference = cents === null || expected === null ? null : cents - expected;
+  node.textContent = difference === null ? 'Geçerli sayılan nakit tutarını girin.' : difference === 0n ? 'Fark yok. Kasa tutarı eşleşiyor.' : `Kasa ${difference > 0n ? 'fazlası' : 'eksiği'}: ${money(Number(difference > 0n ? difference : -difference) / 100)}. Açıklama gereklidir.`;
+  form.elements.reason.required = difference !== null && difference !== 0n;
+}
+document.addEventListener('input', event => {
+  if (event.target.form?.dataset.form === 'cash-count') { event.target.setCustomValidity(''); previewCashDifference(event.target.form); }
+});
+async function submitCashCount(form) {
+  const tenantId = state.tenant?.tenantId; if (!tenantId || !isOwner(state)) return;
+  const item = state.modalItem, previous = pendingReceipt('cash-count');
+  let pending = previous;
+  if (!pending) {
+    previewCashDifference(form);
+    const amount = amountCents(form.elements.countedAmount.value), reason = form.elements.reason.value.trim();
+    if (amount === null || amount < 0n || amount > 100000000000n) { form.elements.countedAmount.setCustomValidity('0–1.000.000.000 arasında, en fazla iki ondalıklı tutar girin.'); form.reportValidity(); return; }
+    if (form.elements.reason.required && !reason) { form.elements.reason.setCustomValidity('Kasa farkının nedenini açıklayın.'); form.reportValidity(); return; }
+    if (!form.reportValidity()) return;
+    pending = { key: crypto.randomUUID(), accountId: item.preview.accountId, accountCode: item.preview.code,
+      payload: { operationDate: item.preview.date, countedAmount: Number(centsText(amount)), reason: reason || null, movementRevision: item.preview.movementRevision, expectedCountRevision: item.preview.countRevision } };
+  }
+  const errorNode = form.querySelector('.form-error'); errorNode.textContent = '';
+  setFormBusy(form, true); form.querySelectorAll('textarea').forEach(x => { x.disabled = true; });
+  savePendingReceipt(pending, 'cash-count');
+  try {
+    await api.postCashCount(tenantId, pending.accountId, pending.payload, pending.key);
+    savePendingReceipt(null, 'cash-count'); closeModal(true);
+    toast('Kasa sayımı kaydedildi.'); await refreshData();
+    if (state.tenant?.tenantId === tenantId) await showCashCount(pending.accountId, pending.payload.operationDate);
+  } catch (error) {
+    if (error instanceof ApiError && ((error.status >= 400 && error.status < 500 && error.status !== 409 && !previous) || error.code === 'cash_count_changed')) savePendingReceipt(null, 'cash-count');
+    if (await accessError(error)) return;
+    setFormBusy(form, false);
+    if (error instanceof ApiError && error.code === 'cash_count_changed') {
+      toast(error.message, true); await showCashCount(pending.accountId, pending.payload.operationDate);
+    } else if (pendingReceipt('cash-count')) {
+      openModal('cash-count', { pending }); modal.querySelector('.form-error').textContent = 'Sonuç doğrulanamadı. Aynı kaydı tekrar kontrol edin.';
+    } else errorNode.textContent = error.message;
+  } finally { if (form.isConnected) { setFormBusy(form, false); form.querySelectorAll('textarea').forEach(x => { x.disabled = false; }); } }
+}
+
+let openingEpoch = 0;
+async function showPartyOpening(partyId, offset = 0) {
+  const tenantId = state.tenant?.tenantId, load = state.loadEpoch, epoch = ++openingEpoch;
+  if (!partyId || !tenantId || !isOwner(state) || modal.dataset.busy === 'true') return;
+  const pending = pendingReceipt('party-opening'); if (pending) { openModal('party-opening', { pending }); return; }
+  try {
+    const [party, data] = await Promise.all([api.party(tenantId, partyId), api.partyOpenings(tenantId, partyId, offset)]);
+    if (epoch === openingEpoch && load === state.loadEpoch && state.tenant?.tenantId === tenantId && isOwner(state)) openModal('party-opening', { party, data });
+  } catch (error) { if (!(await accessError(error))) toast(error.message, true); }
+}
+function updateOpeningForm(form, reset = false) {
+  if (!form?.elements.side) return;
+  const side = form.elements.side.value, previous = state.modalItem.data[side === 'Customer' ? 'customer' : 'supplier'];
+  if (reset) {
+    form.elements.direction.innerHTML = ['1','-1'].map(sign => `<option value="${sign}">${escape(side === 'Customer' ? sign === '1' ? 'Müşteriden alacağımız' : 'Müşteriye borcumuz / avans' : sign === '1' ? 'Tedarikçiye borcumuz' : 'Tedarikçideki alacağımız / avans')}</option>`).join('');
+    form.elements.direction.value = previous?.balance < 0 ? '-1' : '1';
+    form.elements.amount.value = previous ? String(Math.abs(previous.balance)) : '';
+    form.elements.operationDate.value = previous?.operationDate || new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Istanbul' }).format(new Date());
+  }
+  form.elements.operationDate.disabled = Boolean(previous);
+  const cents = amountCents(form.elements.amount.value);
+  const balance = cents === null ? null : Number(centsText(cents)) * Number(form.elements.direction.value);
+  const delta = balance === null ? null : (balance - (previous?.balance || 0)) * (side === 'Customer' ? 1 : -1);
+  form.querySelector('[data-opening-preview]').textContent = delta === null ? 'Geçmişten gelen toplam devir tutarını girin.' : `Ekstreye eklenecek fark: ${money(delta)}. Mevcut satış/alış tutarları değişmez.`;
+}
+document.addEventListener('change', event => { if (event.target.form?.dataset.form === 'party-opening') { event.target.form.elements.amount?.setCustomValidity(''); updateOpeningForm(event.target.form, event.target.name === 'side'); } });
+document.addEventListener('input', event => { if (event.target.form?.dataset.form === 'party-opening') { event.target.setCustomValidity(''); updateOpeningForm(event.target.form); } });
+async function submitPartyOpening(form) {
+  const tenantId = state.tenant?.tenantId; if (!tenantId || !isOwner(state)) return;
+  const previousPending = pendingReceipt('party-opening'); let pending = previousPending;
+  if (!pending) {
+    const item = state.modalItem, side = form.elements.side.value, previous = item.data[side === 'Customer' ? 'customer' : 'supplier'];
+    const cents = amountCents(form.elements.amount.value), reason = form.elements.reason.value.trim();
+    if (cents === null || cents > 100000000000n || (!previous && cents === 0n)) { form.elements.amount.setCustomValidity('En fazla iki ondalıklı, 1.000.000.000 TL’yi aşmayan tutar girin. İlk devir sıfır olamaz.'); form.reportValidity(); return; }
+    const balance = Number(centsText(cents)) * Number(form.elements.direction.value);
+    if (previous && balance === previous.balance) { form.elements.amount.setCustomValidity('Mevcut devirden farklı bir tutar girin.'); form.reportValidity(); return; }
+    if (!reason) { form.elements.reason.setCustomValidity('Devir veya düzeltme nedenini açıklayın.'); form.reportValidity(); return; }
+    if (!form.reportValidity()) return;
+    pending = { key: crypto.randomUUID(), partyId: item.party.id, partyName: item.party.name, payload: { side, balance, operationDate: previous?.operationDate || form.elements.operationDate.value, expectedRevision: previous?.revision || 0, reason } };
+  }
+  const errorNode = form.querySelector('.form-error'); errorNode.textContent = ''; setFormBusy(form, true);
+  form.querySelectorAll('textarea').forEach(x => { x.disabled = true; }); savePendingReceipt(pending, 'party-opening');
+  try {
+    await api.postPartyOpening(tenantId, pending.partyId, pending.payload, pending.key);
+    savePendingReceipt(null, 'party-opening'); closeModal(true); toast('Cari devir bakiyesi kaydedildi.'); await refreshData();
+    if (state.tenant?.tenantId === tenantId) await showPartyOpening(pending.partyId);
+  } catch (error) {
+    if (error instanceof ApiError && ((!previousPending && error.status >= 400 && error.status < 500 && error.status !== 409) || error.code === 'party_opening_changed')) savePendingReceipt(null, 'party-opening');
+    if (await accessError(error)) return; setFormBusy(form, false);
+    if (error instanceof ApiError && error.code === 'party_opening_changed') { toast(error.message, true); await showPartyOpening(pending.partyId); }
+    else if (pendingReceipt('party-opening')) { openModal('party-opening', { pending }); modal.querySelector('.form-error').textContent = 'Sonuç doğrulanamadı. Aynı kaydı tekrar kontrol edin.'; }
+    else errorNode.textContent = error.message;
+  } finally { if (form.isConnected) { setFormBusy(form, false); form.querySelectorAll('textarea').forEach(x => { x.disabled = false; }); if (!previousPending) updateOpeningForm(form); } }
+}
+
+let collectionEpoch=0;
+async function showCollection(customerId,offset=0) {
+  const tenantId=state.tenant?.tenantId,load=state.loadEpoch,epoch=++collectionEpoch;
+  if(!customerId || !tenantId || !isOwner(state) || modal.dataset.busy==='true') return;
+  const pending=pendingReceipt('collection'); if(pending) { openModal('collection',{pending}); return; }
+  try {
+    const [party,history]=await Promise.all([api.party(tenantId,customerId),api.collectionHistory(tenantId,customerId,offset)]);
+    const entries=[],availableAccounts=[]; let start=0,totalAmount=null,totalCount=null;
+    while(true) {
+      const page=await api.collectionItems(tenantId,customerId,start);
+      if(totalAmount!==null && (totalAmount!==page.totalAmount || totalCount!==page.totalCount)) throw new Error('Açık kalemler yükleme sırasında değişti. Yeniden açın.');
+      totalAmount=page.totalAmount; totalCount=page.totalCount; entries.push(...page.entries);
+      if(!page.hasMore) break; start+=page.limit;
+    }
+    start=0; while(true) { const page=await api.saleAccounts(tenantId,start); availableAccounts.push(...page.entries); if(!page.hasMore) break; start+=page.limit; }
+    if(epoch===collectionEpoch && load===state.loadEpoch && state.tenant?.tenantId===tenantId && isOwner(state)) openModal('collection',{party,history,entries,totalAmount,availableAccounts});
+  } catch(error) { if(!(await accessError(error))) toast(error.message,true); }
+}
+function collectionRows(form) { return [...form.querySelectorAll('[data-collection-part]')]; }
+function previewCollection(form) {
+  if(!form?.elements.amount || !form.isConnected) return;
+  const total=amountCents(form.elements.amount.value); let allocated=0n,valid=true,min=state.modalItem.availableAccounts.find(x=>x.id===form.elements.accountId.value)?.openingDate || '2000-01-01';
+  collectionRows(form).forEach(row=>{ const value=row.querySelector('input').value.trim(),cents=value?amountCents(value):0n; if(cents===null) valid=false; else { allocated+=cents; if(cents>0n && row.dataset.date>min) min=row.dataset.date; } });
+  form.elements.operationDate.min=min;
+  form.querySelector('[data-collection-preview]').textContent=total===null || !valid ? 'Geçerli tahsilat ve dağılım tutarlarını girin.' : `Tahsilat: ${money(Number(total)/100)} · Dağıtılan: ${money(Number(allocated)/100)} · ${allocated>total?'Fazla dağıtım':'Dağıtılmayan'}: ${money(Number(allocated>total?allocated-total:total-allocated)/100)}`;
+}
+function autoCollection() {
+  const form=modal.querySelector('[data-form=collection]'); if(!form?.elements.amount || form.dataset.busy==='true') return;
+  let rest=amountCents(form.elements.amount.value),used=0;
+  if(rest===null || rest<=0n) { toast('Önce pozitif tahsilat tutarını girin.',true); return; }
+  collectionRows(form).forEach(row=>{ const field=row.querySelector('input'); field.setCustomValidity(''); const remaining=amountCents(row.dataset.remaining);
+    const value=row.dataset.date<=form.elements.operationDate.value && used<100 && remaining!==null ? (rest<remaining?rest:remaining) : 0n;
+    field.value=value>0n?centsText(value):''; rest-=value; if(value>0n) used++; });
+  form.elements.amount.setCustomValidity(''); previewCollection(form);
+}
+document.addEventListener('input',event=>{if(event.target.form?.dataset.form==='collection') { event.target.form.querySelectorAll('input').forEach(x=>x.setCustomValidity('')); previewCollection(event.target.form); }});
+document.addEventListener('change',event=>{if(event.target.form?.dataset.form==='collection') { if(event.target.name==='method') updatePaymentAccounts(event.target.form); previewCollection(event.target.form); }});
+async function showCollectionDetails(customer,id) {
+  const tenantId=state.tenant?.tenantId,load=state.loadEpoch;
+  if(!tenantId || !isOwner(state) || modal.dataset.busy==='true') return;
+  try { const item=await api.collection(tenantId,customer,id); if(load===state.loadEpoch && state.tenant?.tenantId===tenantId && isOwner(state)) openModal('collection-details',item); }
+  catch(error) { if(!(await accessError(error))) toast(error.message,true); }
+}
+async function submitCollection(form) {
+  const tenantId=state.tenant?.tenantId; if(!tenantId || !isOwner(state)) return;
+  const previous=pendingReceipt('collection'); let pending=previous;
+  if(!pending) {
+    const total=amountCents(form.elements.amount.value),parts=[]; let sum=0n;
+    if(total===null || total<=0n || total>100000000000n) { form.elements.amount.setCustomValidity('Pozitif, en fazla 1.000.000.000 TL ve iki ondalıklı tutar girin.'); form.reportValidity(); return; }
+    for(const row of collectionRows(form)) {
+      const field=row.querySelector('input'),cents=field.value.trim()?amountCents(field.value):0n,remaining=amountCents(row.dataset.remaining);
+      if(cents===null || remaining===null || cents>remaining) { field.setCustomValidity('Geçerli, kalan borcu aşmayan tutar girin.'); form.reportValidity(); return; }
+      if(cents>0n) { parts.push({kind:row.dataset.kind,id:row.dataset.id,amount:Number(centsText(cents))}); sum+=cents; }
+    }
+    if(sum!==total || parts.length<1 || parts.length>100) { form.elements.amount.setCustomValidity('1–100 kalem seçin ve dağıtım toplamını tahsilata eşitleyin.'); form.reportValidity(); return; }
+    if(!form.reportValidity()) return;
+    pending={key:crypto.randomUUID(),customerId:state.modalItem.party.id,customerName:state.modalItem.party.name,payload:{accountId:form.elements.accountId.value,amount:Number(centsText(total)),method:form.elements.method.value,operationDate:form.elements.operationDate.value,reference:form.elements.reference.value.trim()||null,allocations:parts}};
+  }
+  const errorNode=form.querySelector('.form-error'); errorNode.textContent=''; setFormBusy(form,true); savePendingReceipt(pending,'collection');
+  try {
+    const result=await api.postCollection(tenantId,pending.customerId,pending.payload,pending.key);
+    savePendingReceipt(null,'collection'); closeModal(true); toast('Tahsilat ve dağılım kaydedildi.'); await refreshData();
+    if(state.tenant?.tenantId===tenantId) await showCollectionDetails(pending.customerId,result.collection.id);
+  } catch(error) {
+    if(error instanceof ApiError && ((!previous && error.status>=400 && error.status<500 && error.status!==409) || error.code==='collection_items_changed')) savePendingReceipt(null,'collection');
+    if(await accessError(error)) return; setFormBusy(form,false);
+    if(error instanceof ApiError && error.code==='collection_items_changed') { toast(error.message,true); await showCollection(pending.customerId); }
+    else if(pendingReceipt('collection')) { openModal('collection',{pending}); modal.querySelector('.form-error').textContent='Sonuç doğrulanamadı. Aynı tahsilatı tekrar kontrol edin.'; }
+    else errorNode.textContent=error.message;
+  } finally { if(form.isConnected) setFormBusy(form,false); }
+}
+
+const priceRequests = new Set();
+let priceMemoryEpoch = 0;
+function stopPriceMemory() { priceMemoryEpoch++; for (const controller of priceRequests) controller.abort(); priceRequests.clear(); }
+function historyPrice(value) { return new Intl.NumberFormat('tr-TR', { style:'currency',currency:'TRY',minimumFractionDigits:2,maximumFractionDigits:4 }).format(Number(value)); }
+function refreshAllPrices(form) { if (form?.isConnected) form.querySelectorAll('[data-receipt-line]').forEach(row => { refreshRowPrice(row); }); }
+async function refreshRowPrice(row) {
+  if (!row) return;
+  const form=row.closest('[data-form=sale]'),region=row.querySelector('[data-price-memory]');
+  if (!form || !region || form.dataset.busy==='true' || pendingReceipt('sale')) return;
+  row.priceRequest?.abort(); row.priceMemory=null;
+  const customer=form.elements.customerId.value, product=row.querySelector('[name=productId]').value;
+  const tenantId=state.tenant?.tenantId,userId=state.user?.userId,load=state.loadEpoch,epoch=priceMemoryEpoch;
+  const token=(row.priceToken||0)+1; row.priceToken=token;
+  if(!customer || customer==='general' || !product || !tenantId || !canSell(state)) { region.hidden=true; region.innerHTML=''; return; }
+  region.hidden=false; region.textContent='Son satış fiyatı aranıyor…';
+  const controller=new AbortController(); row.priceRequest=controller; priceRequests.add(controller);
+  const current=()=>!controller.signal.aborted && row.isConnected && form.isConnected && modal.open && modal.dataset.kind==='sale' && row.priceToken===token && priceMemoryEpoch===epoch && state.loadEpoch===load && state.tenant?.tenantId===tenantId && state.user?.userId===userId && form.elements.customerId.value===customer && row.querySelector('[name=productId]').value===product;
+  try {
+    const data=await api.lastCustomerPrice(tenantId,customer,product,controller.signal); if(!current()) return;
+    const last=data.lastSale;
+    if(!last) { region.textContent=state.tenant.role==='Cashier' ? 'Bu müşteri ve ürün için kendi satışlarında önceki fiyat bulunamadı.' : 'Bu müşteri ve ürün için önceki satış fiyatı bulunamadı.'; return; }
+    row.priceMemory={customer,product,last};
+    region.innerHTML=`<p><strong>Bu müşteriye son satış</strong> · ${escape(last.operationDate)} · ${escape(last.saleNumber)}${state.tenant.role==='Cashier'?' · Kendi satışların':''}</p><p>Birim fiyat: ${escape(historyPrice(last.unitPrice))} · KDV %${escape(last.taxRate)} (${last.priceMode==='TaxInclusive'?'dahil':'hariç'}) · Miktar: ${escape(last.quantity)}</p>${last.discountAmount>0?`<p>Satır iskontosu: ${escape(historyPrice(last.discountAmount))}. İskonto sonrası birim: ${escape(historyPrice(last.effectiveUnitPrice))}.</p>`:''}<p>KDV hariç birim: ${escape(historyPrice(last.netUnitPrice))} · KDV dahil birim: ${escape(historyPrice(last.grossUnitPrice))}. Birim değerler dört ondalığa yuvarlanır.</p><button class="text-button" type="button" data-action="use-last-price" ${!canPrice(state) || last.canApplyEffectiveUnitPrice===false || form.dataset.busy==='true'?'disabled':''}>${last.discountAmount>0?'İskonto sonrası son fiyatı kullan':'Son fiyatı kullan'}</button>${!canPrice(state)?'<p>Son fiyatı uygulamak için fiyat değiştirme yetkisi gerekir.</p>':''}${last.canApplyEffectiveUnitPrice===false?'<p>Pozitif birim fiyat dört ondalıkla temsil edilemiyor; yuvarlanmış sıfır otomatik uygulanamaz. Fiyatı elle belirleyin.</p>':last.isApproximate?'<p>Bu birim fiyat yaklaşık değerdir. Yeni satır toplamını kontrol edin.</p>':''}`;
+  } catch(error) {
+    if(!current()) return;
+    if(await accessError(error)) return;
+    region.innerHTML='<p>Son fiyat yüklenemedi.</p><button class="text-button" type="button" data-action="retry-last-price">Yeniden dene</button>';
+  } finally { priceRequests.delete(controller); }
+}
+function useLastCustomerPrice(row) {
+  const form=row?.closest('[data-form=sale]'),memory=row?.priceMemory;
+  if(!form || !memory || !canPrice(state) || form.dataset.busy==='true' || modal.dataset.busy==='true' || pendingReceipt('sale')) return;
+  if(form.elements.customerId.value!==memory.customer || row.querySelector('[name=productId]').value!==memory.product) return;
+  const last=memory.last; if(last.canApplyEffectiveUnitPrice===false) return;
+  row.querySelector('[name=unitPrice]').value=String(last.effectiveUnitPrice);
+  row.querySelector('[name=taxRate]').value=String(last.taxRate);
+  row.querySelector('[name=priceMode]').value=last.priceMode;
+  row.querySelector('[name=discountKind]').value='None'; updateLineDiscount(row);
+  row.querySelectorAll('input,select').forEach(x=>x.setCustomValidity(''));
+  previewReceipt(); captureCurrentDraft();
+  toast('Son satışın iskonto sonrası birim fiyatı uygulandı. Önceki iskonto ayrıca taşınmadı.');
+}
+document.addEventListener('change',event=>{
+  const form=event.target.form;
+  if(form?.dataset.form!=='sale') return;
+  if(event.target.name==='customerId') refreshAllPrices(form);
+  else if(event.target.name==='productId') refreshRowPrice(event.target.closest('[data-receipt-line]'));
+});
+async function preserveRepeatBackup(store) {
+  if(saleDraftSession) await flushCurrentDraft();
+  const backup=readDraftBackup(store); if(!backup || !meaningful(backup.content,backup.title)) return;
+  const data=store.read(); if(data.completed.includes(backup.id)) return;
+  const saved=data.drafts.find(x=>x.id===backup.id);
+  if(saved && draftFingerprint(saved)===draftFingerprint(backup)) return;
+  if(saved ? saved.revision!==backup.revision && backup.inFlight!==draftFingerprint(saved) : backup.revision!==0) throw new DraftConflict('Önceki sepet başka sekmede değişmiş. Sepetler listesinden kontrol edin.');
+  await store.save({id:backup.id,title:backup.title,status:backup.status || 'Active',content:backup.content},saved?.revision||0);
+}
+async function repeatSaleAsDraft(button) {
+  const source=state.modalItem,tenantId=state.tenant?.tenantId,load=state.loadEpoch;
+  if(!source?.id || !tenantId || !canSell(state) || modal.dataset.busy==='true') return;
+  if(pendingReceipt('sale')) { toast('Önce bekleyen satışın sonucunu kontrol edin.',true); return; }
+  button.disabled=true;
+  const current=()=>state.tenant?.tenantId===tenantId && state.loadEpoch===load && modal.open && modal.dataset.kind==='sale-details' && state.modalItem===source;
+  try {
+    const store=draftStore(); await preserveRepeatBackup(store);
+    if(store.list().length>=20) throw new Error('Yeni sepet için önce Sepetler listesindeki kullanılmayan bir kaydı silin.');
+    const template=await api.repeatSale(tenantId,source.id); if(!current()) return;
+    await showSaleForm({fresh:true,repeatTemplate:template,repeatCurrent:current});
+  } catch(error) { if(!(await accessError(error))) toast(error.message,true); }
+  finally { if(button.isConnected) button.disabled=false; }
+}
+async function seedRepeatDraft(form,template) {
+  const s=saleDraftSession; if(!s || s.form!==form) return;
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Istanbul'}).format(new Date());
+  const lines=template.lines.map(line=>{
+    const p=state.products.find(x=>x.id===line.productId);
+    const catalog=p?catalogSnapshot(p):{sku:line.originalSku,name:line.originalName,unit:line.originalUnit,kind:line.originalKind,unitPrice:'',taxRate:'',priceMode:''};
+    return {productId:line.productId,quantity:String(line.quantity),unitPrice:p?String(p.unitPrice):'',taxRate:p?String(p.taxRate):'',priceMode:p?.priceMode||'TaxInclusive',discountKind:'None',discountValue:'',discountReason:'',catalog};
+  });
+  const content={version:1,repeatSource:template.sourceNumber,customerId:template.isGeneralCustomer?'general':template.customerId,
+    settlement:template.isGeneralCustomer || !canCredit(state)?'Immediate':'Credit',operationDate:today,dueDate:'',reference:'',method:'Cash',accountId:'',splitPayment:false,payments:[],lines};
+  s.restoring=true; restoreSaleForm(form,content,`${template.sourceNumber} tekrar`); s.restoring=false; s.wasRestored=true;
+  captureCurrentDraft(); await persistDraft(s); reviewCurrentDraft();
+  if(!template.customerAvailable) form.querySelector('.form-error').textContent='Kaynak satışın müşterisi artık kullanılamıyor. Geçerli müşteri seçin.';
+}

@@ -605,6 +605,380 @@ def receivables_flow(browser, errors):
     context.close()
 
 
+def sale_draft_flow(browser, errors):
+    context = browser.new_context(viewport={'width': 1440, 'height': 1000}, locale='tr-TR', timezone_id='Europe/Istanbul')
+    page = context.new_page(); page.on('pageerror', lambda error: errors.append(str(error)))
+    signup(page, 'Taslak Kullanıcısı', f'draft-{uuid.uuid4().hex}@example.test')
+    page.get_by_label('İşletme adı', exact=True).fill('Taslak İşletmesi'); page.get_by_role('button', name='İşletmemi oluştur').click()
+    expect(page.get_by_role('heading', name='Merhaba, Taslak')).to_be_visible()
+    tenant = page.request.get(BASE + '/api/v1/tenants').json()[0]['tenantId']; root = BASE + f'/api/v1/tenants/{tenant}'
+    def send(path, body, method='post', financial=False):
+        token = page.request.get(BASE + '/api/v1/auth/csrf').json()['requestToken']; headers = {'X-CSRF-TOKEN': token}
+        if financial: headers['Idempotency-Key'] = str(uuid.uuid4())
+        response = getattr(page.request, method)(root + path, headers=headers, data=body)
+        assert response.status in (200,201), response.text()
+        return response.json()
+    card = send('/products', {'sku':'DRAFT-UI','name':'Taslak ürünü','unitPrice':120,'taxRate':20,'priceMode':'TaxInclusive','initialStockQuantity':10,'initialUnitCost':10,'initialStockDate':'2026-10-26'})
+    accounts = {kind:send('/financial-accounts', {'code':'DRAFT-'+kind,'name':kind+' hesabı','kind':kind,'openingDate':'2000-01-01','openingBalance':0}, financial=True)['account']['id'] for kind in ('Cash','Pos')}
+    page.get_by_role('button', name='Verileri yenile', exact=True).click(); expect(page.get_by_text('Taslak ürünü', exact=True)).to_be_visible()
+    nav(page,'Satışlar'); page.get_by_role('button',name='Yeni satış',exact=True).click(); dialog=page.get_by_role('dialog')
+    title='<img src=x onerror=window.__draftXss=1>'
+    dialog.get_by_label('Sepet adı (isteğe bağlı)',exact=True).fill(title)
+    dialog.get_by_label('Müşteri',exact=True).select_option('general'); dialog.get_by_label('İşlem tarihi',exact=True).fill('2026-10-26')
+    row=dialog.locator('[data-receipt-line]').first; row.locator('[name=productId]').select_option(card['id'])
+    row.locator('[name=quantity]').fill('3'); row.locator('[name=unitPrice]').fill('100,00')
+    row.get_by_label('Satır iskontosu',exact=True).select_option('Percentage'); row.get_by_label('İskonto değeri',exact=True).fill('10'); row.get_by_label('İskonto nedeni',exact=True).fill('Taslak kampanyası')
+    dialog.get_by_label('Ödemeyi böl (karma ödeme)',exact=True).check(); parts=dialog.locator('[data-checkout-part]')
+    parts.nth(0).locator('[name=splitAccountId]').select_option(accounts['Cash']); parts.nth(0).locator('[name=splitAmount]').fill('100')
+    parts.nth(1).locator('[name=splitAccountId]').select_option(accounts['Pos']); parts.nth(1).locator('[name=splitAmount]').fill('170')
+    expect(dialog.locator('[data-draft-status]')).to_contain_text('kaydedildi')
+    page.reload(); expect(page.get_by_role('heading',name='Satışlar',exact=True)).to_be_visible(); page.get_by_role('button',name='Yeni satış',exact=True).click()
+    expect(dialog.get_by_label('Sepet adı (isteğe bağlı)',exact=True)).to_have_value(title)
+    expect(dialog.locator('[name=quantity]')).to_have_value('3'); expect(dialog.locator('[name=unitPrice]')).to_have_value('100,00')
+    expect(dialog.locator('[name=discountReason]')).to_have_value('Taslak kampanyası')
+    expect(dialog.locator('[name=splitAmount]').nth(1)).to_have_value('170')
+    assert page.request.get(root+'/sales').json()==[] and page.request.get(root+'/products/'+card['id']).json()['stockQuantity']==10
+    dialog.get_by_role('button',name='Beklet ve yeni satış',exact=True).click()
+    expect(dialog.get_by_label('Müşteri',exact=True)).to_have_value('')
+    dialog.get_by_label('Sepet adı (isteğe bağlı)',exact=True).fill('İkinci sepet')
+    dialog.get_by_label('Müşteri',exact=True).select_option('general'); dialog.get_by_label('Tahsilat hesabı',exact=True).select_option(accounts['Cash'])
+    dialog.locator('[name=productId]').select_option(card['id'])
+    dialog.get_by_role('button',name='Beklet ve yeni satış',exact=True).click(); dialog.get_by_role('button',name='Sepetler',exact=True).click()
+    expect(dialog.locator('[data-action=open-sale-draft]')).to_have_count(2); assert not page.evaluate('window.__draftXss'); expect(dialog.locator('img')).to_have_count(0)
+    def open_first(p):
+        d=p.get_by_role('dialog'); d.locator('article').filter(has=p.get_by_role('heading',name=title,exact=True)).get_by_role('button',name='Sepeti aç',exact=True).click()
+    open_first(page)
+    page2=context.new_page(); page2.on('pageerror',lambda error:errors.append(str(error))); page2.goto(BASE+'/#sales')
+    expect(page2.get_by_role('heading',name='Satışlar',exact=True)).to_be_visible(); page2.get_by_role('button',name='Sepetler',exact=True).click(); open_first(page2)
+    d2=page2.get_by_role('dialog'); d2.get_by_label('Açıklama / referans (isteğe bağlı)',exact=True).fill('Diğer sekmenin notu')
+    expect(d2.locator('[data-draft-status]')).to_contain_text('kaydedildi')
+    expect(dialog.locator('[data-draft-status]')).to_contain_text('başka')
+    dialog.get_by_role('button',name='Satışı kaydet',exact=True).click(); expect(dialog.get_by_role('alert')).to_contain_text('başka')
+    assert page.request.get(root+'/sales').json()==[]
+    d2.get_by_role('button',name='Pencereyi kapat',exact=True).click()
+    dialog.get_by_role('button',name='Sepetler',exact=True).click(); open_first(page)
+    expect(dialog.get_by_label('Açıklama / referans (isteğe bağlı)',exact=True)).to_have_value('Diğer sekmenin notu')
+    current=page.request.get(root+'/products/'+card['id']).json()
+    send('/products/'+card['id'], {'name':'Güncel ürün','unitPrice':150,'taxRate':20,'priceMode':'TaxInclusive','category':None,'brand':None,'version':current['version'],'reason':'Fiyat güncellemesi'},'put')
+    dialog.get_by_role('button',name='Pencereyi kapat',exact=True).click(); page.get_by_role('button',name='Sepetler',exact=True).click(); open_first(page)
+    expect(dialog.locator('[data-draft-warnings]')).to_contain_text('değişti')
+    expect(dialog.locator('[name=unitPrice]')).to_have_value('100,00')
+    dialog.get_by_role('button',name='Satışı kaydet',exact=True).click(); assert page.request.get(root+'/sales').json()==[]
+    dialog.get_by_role('button',name='Güncel kart fiyatlarını uygula',exact=True).click()
+    expect(dialog.locator('[name=unitPrice]')).to_have_value('150')
+    dialog.locator('[data-checkout-part]').nth(1).get_by_role('button',name='Kalanı bu satıra yaz',exact=True).click()
+    assert page.request.get(root+'/sales').json()==[]
+    send('/sales', {'useGeneralCustomer':True,'operationDate':'2026-10-26','lines':[{'productId':card['id'],'quantity':9,'unitPrice':150,'taxRate':20,'priceMode':'TaxInclusive'}],'immediatePayment':{'accountId':accounts['Cash'],'method':'Cash'}},financial=True)
+    dialog.get_by_role('button',name='Pencereyi kapat',exact=True).click(); page.get_by_role('button',name='Sepetler',exact=True).click(); open_first(page)
+    expect(dialog.locator('[data-draft-warnings]')).to_contain_text('güncel stok 1')
+    dialog.get_by_role('button',name='Satışı kaydet',exact=True).click(); assert len(page.request.get(root+'/sales').json())==1
+    dialog.locator('[name=quantity]').fill('1'); dialog.locator('[data-checkout-part]').nth(1).get_by_role('button',name='Kalanı bu satıra yaz',exact=True).click()
+    expect(dialog.locator('[name=splitAmount]').nth(1)).to_have_value('35.00')
+    page.set_viewport_size({'width':390,'height':844}); no_overflow(page); page.screenshot(path=str(ARTIFACTS/'sepet-taslagi-telefon.png'),full_page=True)
+    def lose(route):
+        response=route.fetch(); assert response.status==201,response.text()
+        route.fulfill(status=503,content_type='application/json',body='{"title":"lost response"}')
+    page.route('**/sales',lose,times=1); dialog.get_by_role('button',name='Satışı kaydet',exact=True).click(); expect(dialog.get_by_role('alert')).to_be_visible()
+    page2.get_by_role('button',name='Sepetler',exact=True).click(); open_first(page2)
+    expect(d2).to_contain_text('Kesinleşmiş satış')
+    assert len(page.request.get(root+'/sales').json())==2
+    page.reload(); expect(page.get_by_role('heading',name='Satışlar',exact=True)).to_be_visible(); page.get_by_role('button',name='Yeni satış',exact=True).click()
+    dialog.get_by_role('button',name='Kaydı kontrol et / tekrar dene',exact=True).click(); expect(dialog).not_to_be_visible()
+    assert len(page.request.get(root+'/sales').json())==2 and page.request.get(root+'/products/'+card['id']).json()['stockQuantity']==0
+    current=page.request.get(root+'/products/'+card['id']).json(); send('/products/'+card['id']+'/status',{'isActive':False,'version':current['version'],'reason':'Satıştan kaldırıldı'},'put')
+    page.get_by_role('button',name='Sepetler',exact=True).click(); dialog.get_by_role('button',name='Sepeti aç',exact=True).click()
+    expect(dialog.locator('[data-draft-warnings]')).to_contain_text('arşivde')
+    dialog.get_by_role('button',name='Satışı kaydet',exact=True).click(); assert len(page.request.get(root+'/sales').json())==2
+    dialog.get_by_role('button',name='Vazgeç',exact=True).click(); expect(dialog).not_to_be_visible()
+    page.set_viewport_size({'width':1440,'height':1000})
+    service=send('/products',{'sku':'DRAFT-SERVICE','name':'Hizmet','kind':'Service','unitPrice':20,'taxRate':0,'priceMode':'TaxExclusive'})
+    customer=send('/parties',{'code':'DRAFT-CREDIT','name':'Vadeli müşteri','isCustomer':True,'isSupplier':False})
+    page.get_by_role('button',name='Yeni satış',exact=True).click(); dialog.get_by_label('Müşteri',exact=True).select_option(customer['id'])
+    dialog.get_by_label('Sepet adı (isteğe bağlı)',exact=True).fill('Yarım sepet')
+    dialog.get_by_label('İşlem tarihi',exact=True).fill('2026-10-24'); dialog.get_by_label('Vade tarihi (isteğe bağlı)',exact=True).fill('2026-10-25')
+    dialog.locator('[name=productId]').select_option(service['id']); dialog.locator('[name=unitPrice]').fill('12,')
+    page.reload(); expect(page.get_by_role('heading',name='Satışlar',exact=True)).to_be_visible(); page.get_by_role('button',name='Yeni satış',exact=True).click()
+    expect(dialog.locator('[name=unitPrice]')).to_have_value('12,'); expect(dialog.locator('[name=dueDate]')).to_have_value('2026-10-25')
+    assert dialog.locator('[name=dueDate]').evaluate('(e)=>e.validity.valid')
+    assert len(page.request.get(root+'/sales').json())==2
+    dialog.get_by_role('button',name='Vazgeç',exact=True).click(); expect(dialog).not_to_be_visible()
+    fractional=page.evaluate("""async () => { const {draftReview}=await import('/assets/sale-draft-ui.js'); return draftReview({customerId:'',lines:[{productId:'P',quantity:'0.1'},{productId:'P',quantity:'0.2'}]},[{id:'P',isActive:true,kind:'Stock',stockQuantity:0.3,unit:'Kg',sku:'P'}],[]).errors; }""")
+    assert fractional==[],fractional
+    page.evaluate("""() => {window.__draftSetItem=Storage.prototype.setItem; Storage.prototype.setItem=function(k,v){if(k.startsWith('islek.sale-drafts.v1.')&&!k.endsWith('.current')) throw new DOMException('Quota','QuotaExceededError'); return window.__draftSetItem.call(this,k,v);};}""")
+    page.get_by_role('button',name='Yeni satış',exact=True).click(); dialog.get_by_label('Müşteri',exact=True).select_option('general'); dialog.get_by_label('Tahsilat hesabı',exact=True).select_option(accounts['Cash']); dialog.locator('[name=productId]').select_option(service['id'])
+    expect(dialog.locator('[data-draft-status]')).to_contain_text('kaydedilemedi')
+    dialog.get_by_role('button',name='Satışı kaydet',exact=True).click(); expect(dialog.get_by_role('alert')).to_contain_text('kaydedilemedi'); assert len(page.request.get(root+'/sales').json())==2
+    dialog.get_by_role('button',name='Vazgeç',exact=True).click(); page.evaluate('() => { Storage.prototype.setItem=window.__draftSetItem; }')
+    # Two identities in the same business use different keys; bounded storage rejects a 21st draft without loss.
+    checks=page.evaluate("""async (tenant) => { const {DraftStore}=await import('/assets/sale-drafts.js'); const me=await (await fetch('/api/v1/auth/me')).json();
+      const own=new DraftStore(me.userId,tenant), other=new DraftStore(crypto.randomUUID(),tenant);
+      const ids=[]; const content={version:1,lines:[{}],payments:[]}; for(let i=0;i<20;i++){const id=crypto.randomUUID();ids.push(id);await other.save({id,title:'Limit '+i,status:'Held',content},0);}
+      let rejected=false;try{await other.save({id:crypto.randomUUID(),title:'Overflow',content},0);}catch{rejected=true;}
+      return {own:own.list().length,other:other.list().length,rejected}; }""",tenant)
+    assert checks=={'own':0,'other':20,'rejected':True},checks
+    token=page.request.get(BASE+'/api/v1/auth/csrf').json()['requestToken']; response=page.request.post(BASE+'/api/v1/tenants',headers={'X-CSRF-TOKEN':token},data={'name':'Diğer İşletme'}); assert response.status==201,response.text(); other_tenant=response.json()['tenantId']
+    user_id=page.request.get(BASE+'/api/v1/auth/me').json()['userId']; page.evaluate('([u,t])=>sessionStorage.setItem(`islek.tenant.${u}`,t)',[user_id,other_tenant])
+    page.goto(BASE+'/#sales'); expect(page.get_by_role('heading',name='Satışlar',exact=True)).to_be_visible(); page.get_by_role('button',name='Sepetler',exact=True).click()
+    expect(dialog).to_contain_text('Henüz saklanan sepet yok.'); expect(dialog).not_to_contain_text('İkinci sepet')
+    page2.close(); context.close()
+
+
+def mixed_checkout_flow(browser, errors):
+    context = browser.new_context(viewport={'width': 1440, 'height': 1000}, locale='tr-TR', timezone_id='Europe/Istanbul')
+    page = context.new_page(); page.on('pageerror', lambda error: errors.append(str(error)))
+    signup(page, 'Karma Kullanıcısı', f'mixed-{uuid.uuid4().hex}@example.test')
+    page.get_by_label('İşletme adı', exact=True).fill('Karma İşletmesi'); page.get_by_role('button', name='İşletmemi oluştur').click()
+    expect(page.get_by_role('heading', name='Merhaba, Karma')).to_be_visible()
+    tenant = page.request.get(BASE + '/api/v1/tenants').json()[0]['tenantId']; root = BASE + f'/api/v1/tenants/{tenant}'
+    def post(path, body, financial=False):
+        token = page.request.get(BASE + '/api/v1/auth/csrf').json()['requestToken']; headers = {'X-CSRF-TOKEN': token}
+        if financial: headers['Idempotency-Key'] = str(uuid.uuid4())
+        response = page.request.post(root + path, headers=headers, data=body); assert response.status == 201, response.text(); return response.json()
+    card = post('/products', {'sku': 'MIX-UI', 'name': 'Karma ürün', 'unitPrice': 600, 'taxRate': 20, 'priceMode': 'TaxInclusive', 'initialStockQuantity': 10, 'initialUnitCost': 10, 'initialStockDate': '2026-10-24'})
+    accounts = {kind: post('/financial-accounts', {'code': 'MIX-' + kind, 'name': kind + ' hesabı', 'kind': kind, 'openingDate': '2000-01-01', 'openingBalance': 0}, True)['account']['id'] for kind in ('Cash', 'Pos', 'Bank')}
+    page.get_by_role('button', name='Verileri yenile', exact=True).click(); expect(page.get_by_text('Karma ürün', exact=True)).to_be_visible()
+    totals = page.evaluate("""async () => { const {saleTotalCents}=await import('/assets/sale-totals.js'); return [
+      {quantity:'1',unitPrice:'1.005',taxRate:'0',priceMode:'TaxExclusive'},
+      {quantity:'2',unitPrice:'120',taxRate:'20',priceMode:'TaxInclusive',discountKind:'Percentage',discountValue:'10'},
+      {quantity:'2',unitPrice:'120',taxRate:'20',priceMode:'TaxExclusive',discountKind:'Amount',discountValue:'24'},
+      {quantity:'0.1234',unitPrice:'12.3456',taxRate:'20',priceMode:'TaxInclusive',discountKind:'Percentage',discountValue:'12.5'}
+    ].map(line=>saleTotalCents([line]).toString()); }""")
+    assert totals == ['101','21600','25920','133'], totals
+    nav(page, 'Satışlar'); page.get_by_role('button', name='Yeni satış', exact=True).click(); dialog = page.get_by_role('dialog')
+    dialog.get_by_label('Müşteri', exact=True).select_option('general'); dialog.get_by_label('İşlem tarihi', exact=True).fill('2026-10-24')
+    product_row = dialog.locator('[data-receipt-line]').first; product_row.locator('[name=productId]').select_option(card['id']); product_row.locator('[name=quantity]').fill('2')
+    product_row.get_by_label('Satır iskontosu', exact=True).select_option('Amount'); product_row.get_by_label('İskonto değeri', exact=True).fill('200'); product_row.get_by_label('İskonto nedeni', exact=True).fill('Karma kampanya')
+    dialog.get_by_label('Ödemeyi böl (karma ödeme)', exact=True).check()
+    rows = dialog.locator('[data-checkout-part]'); expect(rows).to_have_count(2)
+    rows.nth(0).locator('[name=splitAccountId]').select_option(accounts['Cash']); rows.nth(0).locator('[name=splitAmount]').fill('300')
+    rows.nth(1).locator('[name=splitAccountId]').select_option(accounts['Pos']); rows.nth(1).locator('[name=splitAmount]').fill('600')
+    expect(dialog.locator('[data-split-preview]')).to_contain_text('Kalan:')
+    dialog.get_by_role('button', name='Satışı kaydet', exact=True).click(); assert page.request.get(root + '/sales').json() == []
+    rows.nth(1).get_by_role('button', name='Kalanı bu satıra yaz', exact=True).click(); expect(rows.nth(1).locator('[name=splitAmount]')).to_have_value('700.00')
+    dialog.get_by_role('button', name='Ödeme satırı ekle', exact=True).click(); expect(rows).to_have_count(3)
+    rows.nth(2).locator('[name=splitMethod]').select_option('Bank'); rows.nth(2).locator('[name=splitAccountId]').select_option(accounts['Bank']); rows.nth(2).locator('[name=splitAmount]').fill('200')
+    expect(dialog.locator('[data-split-preview]')).to_contain_text('Fazla ödeme:')
+    dialog.get_by_role('button', name='Satışı kaydet', exact=True).click(); assert page.request.get(root + '/sales').json() == []
+    rows.nth(1).locator('[name=splitAmount]').fill('500')
+    page.set_viewport_size({'width': 390, 'height': 844}); no_overflow(page); page.screenshot(path=str(ARTIFACTS / 'karma-odeme-formu-telefon.png'), full_page=True)
+    def lost_response(route):
+        response = route.fetch(); assert response.status == 201, response.text()
+        assert response.json()['paidAmount'] == 1000 and response.json()['remainingAmount'] == 0
+        route.fulfill(status=503, content_type='application/json', body='{"title":"lost response"}')
+    page.route('**/sales', lost_response, times=1); dialog.get_by_role('button', name='Satışı kaydet', exact=True).click(); expect(dialog.get_by_role('alert')).to_be_visible()
+    page.reload(); expect(page.get_by_role('heading', name='Satışlar', exact=True)).to_be_visible(); page.get_by_role('button', name='Yeni satış', exact=True).click()
+    expect(dialog).to_contain_text('Karma ödeme'); expect(dialog).to_contain_text('MIX-CASH'); expect(dialog).to_contain_text('MIX-POS'); expect(dialog).to_contain_text('MIX-BANK')
+    dialog.get_by_role('button', name='Kaydı kontrol et / tekrar dene', exact=True).click(); expect(dialog).not_to_be_visible()
+    sales = page.request.get(root + '/sales').json(); assert len(sales) == 1
+    sale = sales[0]; payments = page.request.get(root + '/sales/' + sale['id'] + '/payments').json()['payments']
+    assert len(payments) == 3 and sum(p['amount'] for p in payments) == 1000
+    assert {p['accountId']:p['amount'] for p in payments} == {accounts['Cash']:300, accounts['Pos']:500, accounts['Bank']:200}
+    assert page.request.get(root + '/products/' + card['id']).json()['stockQuantity'] == 8
+    page.get_by_role('button', name=sale['number'] + ' ayrıntıları', exact=True).click()
+    for payment in payments: expect(dialog).to_contain_text(payment['number'])
+    no_overflow(page); page.screenshot(path=str(ARTIFACTS / 'karma-odeme-detay-telefon.png'), full_page=True)
+    summary = page.request.get(root + '/sales/' + sale['id'] + '/summary').json(); assert len(summary['payments']) == 3
+    dialog.get_by_role('button', name='Tamam', exact=True).click(); page.set_viewport_size({'width': 1440, 'height': 1000})
+    page.get_by_role('button', name='Yeni satış', exact=True).click(); dialog.get_by_label('Müşteri', exact=True).select_option('general'); dialog.get_by_label('İşlem tarihi', exact=True).fill('2026-10-24')
+    row = dialog.locator('[data-receipt-line]').first; row.locator('[name=productId]').select_option(card['id']); row.locator('[name=unitPrice]').fill('1,005'); row.locator('[name=taxRate]').fill('0'); row.locator('[name=priceMode]').select_option('TaxExclusive')
+    expect(dialog.locator('#receipt-preview')).to_contain_text('1,01')
+    dialog.get_by_label('Ödemeyi böl (karma ödeme)', exact=True).check(); rows = dialog.locator('[data-checkout-part]')
+    rows.nth(0).locator('[name=splitAccountId]').select_option(accounts['Cash']); rows.nth(0).locator('[name=splitAmount]').fill('0,50')
+    rows.nth(1).locator('[name=splitAccountId]').select_option(accounts['Pos']); rows.nth(1).get_by_role('button', name='Kalanı bu satıra yaz', exact=True).click()
+    expect(rows.nth(1).locator('[name=splitAmount]')).to_have_value('0.51')
+    dialog.get_by_role('button', name='Satışı kaydet', exact=True).click(); expect(dialog).not_to_be_visible()
+    assert any(x['paidAmount'] == 1.01 for x in page.request.get(root + '/sales').json())
+    customer = post('/parties', {'code':'CREDIT','name':'Veresiye müşteri','isCustomer':True,'isSupplier':False}); page.get_by_role('button', name='Yenile', exact=True).click()
+    page.get_by_role('button', name='Yeni satış', exact=True).click(); dialog.get_by_label('Müşteri', exact=True).select_option(customer['id'])
+    dialog.get_by_label('Satış şekli', exact=True).select_option('Immediate'); dialog.get_by_label('Ödemeyi böl (karma ödeme)', exact=True).check()
+    dialog.get_by_label('Satış şekli', exact=True).select_option('Credit'); expect(dialog.locator('[name=splitAmount]').first).to_be_disabled()
+    dialog.locator('[data-receipt-line] [name=productId]').select_option(card['id']); dialog.get_by_label('İşlem tarihi', exact=True).fill('2026-10-24')
+    dialog.get_by_role('button', name='Satışı kaydet', exact=True).click(); expect(dialog).not_to_be_visible()
+    credit = next(x for x in page.request.get(root + '/sales').json() if x['customerId'] == customer['id']); assert credit['remainingAmount'] == 600 and credit['paidAmount'] == 0
+    context.close()
+
+
+def discount_flow(browser, errors):
+    context = browser.new_context(viewport={'width': 1440, 'height': 1000}, locale='tr-TR', timezone_id='Europe/Istanbul')
+    page = context.new_page(); page.on('pageerror', lambda error: errors.append(str(error)))
+    signup(page, 'İskonto Kullanıcısı', f'discount-{uuid.uuid4().hex}@example.test')
+    page.get_by_label('İşletme adı', exact=True).fill('İskonto İşletmesi')
+    page.get_by_role('button', name='İşletmemi oluştur').click()
+    expect(page.get_by_role('heading', name='Merhaba, İskonto')).to_be_visible()
+    tenant = page.request.get(BASE + '/api/v1/tenants').json()[0]['tenantId']; root = BASE + f'/api/v1/tenants/{tenant}'
+    def post(path, body, financial=False):
+        token = page.request.get(BASE + '/api/v1/auth/csrf').json()['requestToken']; headers = {'X-CSRF-TOKEN': token}
+        if financial: headers['Idempotency-Key'] = str(uuid.uuid4())
+        response = page.request.post(root + path, headers=headers, data=body)
+        assert response.status == 201, response.text()
+        return response.json()
+    card = post('/products', {'sku': 'DISCOUNT-UI', 'name': 'İndirimli ürün', 'unitPrice': 120, 'taxRate': 20, 'priceMode': 'TaxInclusive', 'initialStockQuantity': 10, 'initialUnitCost': 10, 'initialStockDate': '2026-10-24'})
+    account = post('/financial-accounts', {'code': 'DISCOUNT-CASH', 'name': 'İskonto kasası', 'kind': 'Cash', 'openingDate': '2000-01-01', 'openingBalance': 0}, True)['account']['id']
+    page.get_by_role('button', name='Verileri yenile', exact=True).click(); expect(page.get_by_text('İndirimli ürün', exact=True)).to_be_visible()
+    nav(page, 'Satışlar'); page.get_by_role('button', name='Yeni satış', exact=True).click(); dialog = page.get_by_role('dialog')
+    dialog.get_by_label('Müşteri', exact=True).select_option('general'); dialog.get_by_label('Tahsilat hesabı', exact=True).select_option(account)
+    dialog.get_by_label('İşlem tarihi', exact=True).fill('2026-10-24')
+    row = dialog.locator('[data-receipt-line]').first
+    row.locator('[name=productId]').select_option(card['id']); row.locator('[name=quantity]').fill('2')
+    row.get_by_label('Satır iskontosu', exact=True).select_option('Percentage')
+    row.get_by_label('İskonto değeri', exact=True).fill('10')
+    dialog.get_by_role('button', name='Satışı kaydet', exact=True).click()
+    assert page.request.get(root + '/sales').json() == [], 'İskonto nedeni olmadan kayıt oluştu.'
+    row.get_by_label('İskonto nedeni', exact=True).fill('PRIVATE-DISCOUNT-UI')
+    expect(dialog.locator('#receipt-preview')).to_contain_text('216,00')
+    page.set_viewport_size({'width': 390, 'height': 844}); no_overflow(page)
+    page.screenshot(path=str(ARTIFACTS / 'iskonto-satis-formu-telefon.png'), full_page=True)
+    dialog.get_by_role('button', name='Satışı kaydet', exact=True).click(); expect(dialog).not_to_be_visible()
+    sale = page.request.get(root + '/sales').json()[0]
+    assert sale['paidAmount'] == 216 and sale['remainingAmount'] == 0 and sale['lines'][0]['discountAmount'] == 24
+    page.get_by_role('button', name=sale['number'] + ' ayrıntıları', exact=True).click()
+    expect(dialog).to_contain_text('İskonto: %10'); expect(dialog).to_contain_text('PRIVATE-DISCOUNT-UI')
+    no_overflow(page); page.screenshot(path=str(ARTIFACTS / 'iskonto-satis-detay-telefon.png'), full_page=True)
+    preview = context.new_page(); preview.goto(root + '/sales/' + sale['id'] + '/summary/print')
+    expect(preview.locator('.sale-lines')).to_contain_text('İskonto: %10')
+    expect(preview.locator('.sale-lines')).to_contain_text('216,00')
+    assert 'PRIVATE-DISCOUNT-UI' not in preview.content()
+    preview.close()
+    dialog.get_by_role('button', name='Ürün iadesi', exact=True).click()
+    expect(dialog).to_contain_text('İskontolu satır toplamı:')
+    dialog.locator('[data-return-line]').fill('1'); dialog.get_by_label('İade nedeni', exact=True).fill('İskontolu ürün iadesi')
+    dialog.get_by_role('button', name='İadeyi kaydet', exact=True).click()
+    expect(dialog.get_by_role('heading', name=sale['number'], exact=True)).to_be_visible()
+    current = page.request.get(root + '/sales/' + sale['id']).json()
+    assert current['returnedAmount'] == 108 and current['refundDueAmount'] == 108
+    returned = page.request.get(root + '/sales/' + sale['id'] + '/returns').json()['returns'][0]['lines'][0]
+    assert returned['discountAmount'] == 12 and returned['discountNetAmount'] == 10
+    dialog.get_by_role('button', name='Tamam', exact=True).click()
+    page.set_viewport_size({'width': 1440, 'height': 1000}); page.get_by_role('button', name='Yeni satış', exact=True).click()
+    dialog.get_by_label('Müşteri', exact=True).select_option('general'); dialog.get_by_label('Tahsilat hesabı', exact=True).select_option(account)
+    dialog.get_by_label('İşlem tarihi', exact=True).fill('2026-10-24'); row = dialog.locator('[data-receipt-line]').first
+    row.locator('[name=productId]').select_option(card['id']); row.locator('[name=quantity]').fill('2')
+    row.locator('[name=priceMode]').select_option('TaxExclusive')
+    row.get_by_label('Satır iskontosu', exact=True).select_option('Amount'); row.get_by_label('İskonto değeri', exact=True).fill('241')
+    row.get_by_label('İskonto nedeni', exact=True).fill('Tutar indirimi'); dialog.get_by_role('button', name='Satışı kaydet', exact=True).click()
+    assert len(page.request.get(root + '/sales').json()) == 1
+    row.get_by_label('İskonto değeri', exact=True).fill('24'); expect(dialog.locator('#receipt-preview')).to_contain_text('259,20')
+    dialog.get_by_role('button', name='Satışı kaydet', exact=True).click(); expect(dialog).not_to_be_visible()
+    sales = page.request.get(root + '/sales').json(); assert len(sales) == 2
+    assert any(x['paidAmount'] == 259.2 for x in sales)
+    context.close()
+
+
+def checkout_flow(browser, errors):
+    context = browser.new_context(viewport={'width': 1440, 'height': 1000}, locale='tr-TR', timezone_id='Europe/Istanbul')
+    page = context.new_page(); page.on('pageerror', lambda error: errors.append(str(error)))
+    signup(page, 'Peşin Kullanıcısı', f'checkout-{uuid.uuid4().hex}@example.test')
+    page.get_by_label('İşletme adı', exact=True).fill('Peşin İşletmesi')
+    page.get_by_role('button', name='İşletmemi oluştur').click()
+    expect(page.get_by_role('heading', name='Merhaba, Peşin')).to_be_visible()
+    tenant = page.request.get(BASE + '/api/v1/tenants').json()[0]['tenantId']
+    root = BASE + f'/api/v1/tenants/{tenant}'
+    def post(path, body, financial=False):
+        token = page.request.get(BASE + '/api/v1/auth/csrf').json()['requestToken']
+        headers = {'X-CSRF-TOKEN': token}
+        if financial: headers['Idempotency-Key'] = str(uuid.uuid4())
+        response = page.request.post(root + path, headers=headers, data=body)
+        assert response.status == 201, response.text()
+        return response.json()
+    card = post('/products', {'sku': 'CHECKOUT-UI', 'name': 'Peşin Kılıf', 'barcode': '0012026', 'unitPrice': 120, 'taxRate': 20, 'priceMode': 'TaxInclusive', 'initialStockQuantity': 10, 'initialUnitCost': 10, 'initialStockDate': '2026-10-24'})
+    page.get_by_role('button', name='Verileri yenile', exact=True).click()
+    expect(page.get_by_text('Peşin Kılıf', exact=True)).to_be_visible()
+    nav(page, 'Satışlar'); page.get_by_role('button', name='Yeni satış', exact=True).click()
+    dialog = page.get_by_role('dialog')
+    dialog.get_by_label('Müşteri', exact=True).select_option('general')
+    expect(dialog.get_by_label('Satış şekli', exact=True)).to_have_value('Immediate')
+    expect(dialog.get_by_label('Satış şekli', exact=True)).to_be_disabled()
+    expect(dialog.get_by_label('Vade tarihi (isteğe bağlı)', exact=True)).not_to_be_visible()
+    expect(dialog).to_contain_text('Bu yöntem için hesap yok')
+    assert page.request.get(root + '/parties').json() == []
+    dialog.get_by_role('button', name='Vazgeç', exact=True).click()
+    accounts = {}
+    for kind in ('Cash', 'Pos', 'Bank'):
+        accounts[kind] = post('/financial-accounts', {'code': 'CHECKOUT-' + kind, 'name': kind + ' hesabı', 'kind': kind, 'openingDate': '2000-01-01', 'openingBalance': 0}, True)['account']['id']
+    page.get_by_role('button', name='Yeni satış', exact=True).click()
+    dialog.get_by_label('Müşteri', exact=True).select_option('general')
+    dialog.get_by_label('İşlem tarihi', exact=True).fill('2026-10-24')
+    row = dialog.locator('[data-receipt-line]').first
+    row.locator('[name=productId]').select_option(card['id'])
+    row.locator('[name=quantity]').fill('11')
+    expect(dialog.get_by_label('Tahsilat hesabı', exact=True).locator('option')).to_have_count(2)
+    dialog.get_by_label('Tahsilat hesabı', exact=True).select_option(accounts['Cash'])
+    dialog.get_by_role('button', name='Satışı kaydet', exact=True).click()
+    expect(dialog.get_by_role('alert')).to_contain_text('stok yetersiz')
+    assert page.request.get(root + '/sales').json() == []
+    assert page.request.get(root + '/parties').json() == []
+    expect(dialog.get_by_label('Satış şekli', exact=True)).to_be_disabled()
+    row.locator('[name=quantity]').fill('2')
+    expect(dialog.locator('#receipt-preview')).to_contain_text('Peşin tahsil edilecek')
+    def lost_checkout(route):
+        response = route.fetch(); assert response.status == 201, response.text()
+        assert response.json()['paidAmount'] == 240 and response.json()['remainingAmount'] == 0
+        route.fulfill(status=503, content_type='application/json', body='{"title":"lost response"}')
+    page.route('**/sales', lost_checkout, times=1)
+    dialog.get_by_role('button', name='Satışı kaydet', exact=True).click()
+    expect(dialog.get_by_role('alert')).to_be_visible()
+    page.reload(); expect(page.get_by_role('heading', name='Satışlar', exact=True)).to_be_visible()
+    page.get_by_role('button', name='Yeni satış', exact=True).click()
+    expect(dialog.get_by_role('heading', name='Satış sonucunu kontrol et', exact=True)).to_be_visible()
+    expect(dialog).to_contain_text('Peşin · Nakit · CHECKOUT-CASH')
+    dialog.get_by_role('button', name='Kaydı kontrol et / tekrar dene', exact=True).click()
+    expect(dialog).not_to_be_visible()
+    sales = page.request.get(root + '/sales').json(); assert len(sales) == 1
+    assert sales[0]['paidAtCheckout'] and sales[0]['paidAmount'] == 240 and sales[0]['remainingAmount'] == 0
+    payments = page.request.get(root + '/sales/' + sales[0]['id'] + '/payments').json()['payments']
+    assert len(payments) == 1 and payments[0]['accountId'] == accounts['Cash']
+    assert page.request.get(root + '/products/' + card['id']).json()['stockQuantity'] == 8
+    page.get_by_role('button', name=sales[0]['number'] + ' ayrıntıları', exact=True).click()
+    expect(dialog).to_contain_text('Peşin · satış anında tahsil edildi')
+    expect(dialog.get_by_role('button', name='Vade düzenle', exact=True)).to_have_count(0)
+    expect(dialog.get_by_role('button', name='Tahsilat al', exact=True)).to_have_count(0)
+    no_overflow(page); page.screenshot(path=str(ARTIFACTS / 'pesin-satis-masaustu.png'), full_page=True)
+    page.set_viewport_size({'width': 390, 'height': 844}); no_overflow(page)
+    page.screenshot(path=str(ARTIFACTS / 'pesin-satis-telefon.png'), full_page=True)
+    dialog.get_by_role('button', name='Tamam', exact=True).click()
+    page.set_viewport_size({'width': 1440, 'height': 1000})
+    customer = post('/parties', {'code': 'NAMED', 'name': 'Kayıtlı müşteri', 'isCustomer': True, 'isSupplier': False})
+    page.get_by_role('button', name='Yenile', exact=True).click()
+    expect(page.locator('#results-region')).to_contain_text('Genel Müşteri')
+    page.get_by_role('button', name='Yeni satış', exact=True).click()
+    dialog.get_by_label('Müşteri', exact=True).select_option(customer['id'])
+    expect(dialog.get_by_label('Satış şekli', exact=True)).to_have_value('Credit')
+    dialog.get_by_label('Satış şekli', exact=True).select_option('Immediate')
+    dialog.get_by_label('Tahsilat yöntemi', exact=True).select_option('Card')
+    expect(dialog.get_by_label('Tahsilat hesabı', exact=True).locator('option')).to_have_count(2)
+    dialog.get_by_label('Tahsilat hesabı', exact=True).select_option(accounts['Pos'])
+    dialog.get_by_label('İşlem tarihi', exact=True).fill('2026-10-24')
+    dialog.locator('[name=productId]').select_option(card['id'])
+    dialog.get_by_role('button', name='Satışı kaydet', exact=True).click(); expect(dialog).not_to_be_visible()
+    sales = page.request.get(root + '/sales').json()
+    named_sale = next(x for x in sales if x['customerId'] == customer['id'])
+    assert named_sale['remainingAmount'] == 0 and named_sale['paidAmount'] == 120
+    assert page.request.get(root + '/sales/' + named_sale['id'] + '/payments').json()['payments'][0]['accountId'] == accounts['Pos']
+    page.get_by_role('button', name='Yeni satış', exact=True).click()
+    dialog.get_by_label('Müşteri', exact=True).select_option(customer['id'])
+    expect(dialog.get_by_label('Satış şekli', exact=True)).to_have_value('Credit')
+    expect(dialog.get_by_label('Tahsilat hesabı', exact=True)).to_be_disabled()
+    dialog.get_by_label('İşlem tarihi', exact=True).fill('2026-10-24')
+    dialog.get_by_label('Vade tarihi (isteğe bağlı)', exact=True).fill('2026-11-01')
+    dialog.locator('[name=productId]').select_option(card['id'])
+    dialog.get_by_role('button', name='Satışı kaydet', exact=True).click(); expect(dialog).not_to_be_visible()
+    sales = page.request.get(root + '/sales').json()
+    credit = next(x for x in sales if not x['paidAtCheckout'])
+    assert credit['remainingAmount'] == 120 and credit['paidAmount'] == 0 and credit['dueDate'] == '2026-11-01'
+    assert len([x for x in page.request.get(root + '/parties').json() if x['isGeneralCustomer']]) == 1
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.get_by_role('button', name='Yeni satış', exact=True).click()
+    dialog.get_by_label('Müşteri', exact=True).select_option('general')
+    dialog.get_by_label('Tahsilat yöntemi', exact=True).select_option('Bank')
+    dialog.get_by_label('Tahsilat hesabı', exact=True).select_option(accounts['Bank'])
+    dialog.get_by_label('İşlem tarihi', exact=True).fill('2026-10-24')
+    dialog.locator('[name=productId]').select_option(card['id'])
+    no_overflow(page); page.screenshot(path=str(ARTIFACTS / 'pesin-satis-formu-telefon.png'), full_page=True)
+    dialog.get_by_role('button', name='Satışı kaydet', exact=True).click(); expect(dialog).not_to_be_visible()
+    assert len(page.request.get(root + '/sales').json()) == 4
+    context.close()
+
+
 def product_edit_flow(browser, errors):
     context = browser.new_context(viewport={'width': 1440, 'height': 1000}, locale='tr-TR', timezone_id='Europe/Istanbul')
     page = context.new_page(); page.on('pageerror', lambda error: errors.append(str(error)))
@@ -1085,10 +1459,461 @@ def party_contact_flow(browser, errors):
     mobile.close(); context.close()
 
 
+def cashier_flow(browser, errors):
+    owner_context = browser.new_context(viewport={'width': 1440, 'height': 1000}, locale='tr-TR')
+    staff_context = browser.new_context(viewport={'width': 1440, 'height': 1000}, locale='tr-TR')
+    owner = owner_context.new_page(); staff = staff_context.new_page()
+    for page in (owner, staff): page.on('pageerror', lambda error: errors.append(str(error)))
+    signup(owner, 'Yetki Sahibi', f'owner-cashier-{uuid.uuid4().hex}@example.test')
+    owner.get_by_label('İşletme adı', exact=True).fill('Kasiyer İşletmesi')
+    owner.get_by_role('button', name='İşletmemi oluştur').click()
+    expect(owner.get_by_role('heading', name='Merhaba, Yetki')).to_be_visible()
+    signup(staff, 'Kasiyer Çalışan', f'cashier-{uuid.uuid4().hex}@example.test')
+    user = staff.request.get(BASE + '/api/v1/auth/me').json()['userId']
+    tenant = owner.request.get(BASE + '/api/v1/tenants').json()[0]['tenantId']
+    api_base = BASE + f'/api/v1/tenants/{tenant}'
+    def post(path, body, posting=False):
+        headers = {'X-CSRF-TOKEN': owner.request.get(BASE + '/api/v1/auth/csrf').json()['requestToken']}
+        if posting: headers['Idempotency-Key'] = str(uuid.uuid4())
+        response = owner.request.post(api_base + path, headers=headers, data=body)
+        assert response.status == 201, response.text()
+        return response.json()
+    item = post('/products', {'sku': 'CASHIER', 'name': 'Kasiyer hizmeti', 'kind': 'Service', 'unitPrice': 100, 'taxRate': 20, 'priceMode': 'TaxInclusive'})
+    post('/financial-accounts', {'code': 'KASA', 'name': 'Kasiyer kasası', 'kind': 'Cash', 'openingDate': '2026-10-20', 'openingBalance': 0}, True)
+    post('/memberships', {'userId': user})
+    # A sale by the owner must never appear in the cashier's list.
+    post('/sales', {'useGeneralCustomer': True, 'operationDate': '2026-10-26', 'lines': [{'productId': item['id'], 'quantity': 1, 'unitPrice': 100, 'taxRate': 20, 'priceMode': 'TaxInclusive'}], 'immediatePayment': {'accountId': owner.request.get(api_base + '/financial-accounts').json()['entries'][0]['id'], 'method': 'Cash'}}, True)
+    owner.reload(); nav(owner, 'Ekip'); owner.get_by_role('button', name='Kasiyer yetkileri', exact=True).click()
+    dialog = owner.get_by_role('dialog')
+    expect(dialog.get_by_label('Peşin satış ve tahsilat')).to_be_disabled()
+    dialog.get_by_label('Çalışma rolü', exact=True).select_option('Cashier')
+    expect(dialog.get_by_label('Peşin satış ve tahsilat')).to_be_checked()
+    dialog.get_by_label('En fazla iskonto (%)', exact=True).fill('10')
+    dialog.get_by_label('Yetki değişikliği nedeni', exact=True).fill('Kasiyer görevlendirildi')
+    dialog.get_by_role('button', name='Yetkileri kaydet').click(); expect(dialog).not_to_be_visible()
+    staff.reload(); nav(staff, 'Satışlar')
+    for name in ['Ekip', 'Kasa ve banka', 'Giderler', 'Mal girişleri', 'Satış raporu']:
+        expect(staff.get_by_role('button', name=name, exact=True)).to_have_count(0)
+    expect(staff.locator('[data-action=sale-details]')).to_have_count(0)
+    staff.get_by_role('button', name='Yeni satış', exact=True).click(); sale = staff.get_by_role('dialog')
+    sale.get_by_label('Müşteri', exact=True).select_option('general')
+    sale.get_by_label('Ürün', exact=True).select_option(item['id'])
+    expect(sale.get_by_label('Birim satış fiyatı (₺)', exact=True)).to_be_disabled()
+    expect(sale.get_by_label('KDV (%)', exact=True)).to_be_disabled()
+    assert sale.locator('[name=settlement] option[value=Credit]').is_disabled()
+    sale.get_by_label('Tahsilat hesabı', exact=True).select_option(index=1)
+    assert 'NaN' not in sale.inner_text()
+    sale.get_by_label('Satır iskontosu', exact=True).select_option('Percentage')
+    sale.get_by_label('İskonto değeri', exact=True).fill('11')
+    sale.get_by_label('İskonto nedeni', exact=True).fill('Kampanya')
+    sale.get_by_role('button', name='Satışı kaydet', exact=True).click()
+    expect(sale.locator('.form-error')).to_contain_text('en fazla %10')
+    sale.get_by_label('İskonto değeri', exact=True).fill('10')
+    sale.get_by_role('button', name='Satışı kaydet', exact=True).click(); expect(sale).not_to_be_visible()
+    expect(staff.locator('[data-action=sale-details]')).to_have_count(1)
+    staff.locator('[data-action=sale-details]').click()
+    expect(sale.get_by_role('button', name='Ürün iadesi', exact=True)).to_have_count(0)
+    expect(sale.get_by_role('button', name='Paylaşım bağlantıları', exact=True)).to_have_count(0)
+    expect(sale.get_by_role('link', name='Yazdır / PDF olarak kaydet', exact=True)).to_be_visible()
+    sale.get_by_role('button', name='Tamam', exact=True).click()
+    staff.screenshot(path=str(ARTIFACTS / 'kasiyer-satislar.png'), full_page=True)
+    # Exactly 10% of an 11 TL line is 1.10 TL; binary floating point must not reject it.
+    staff.get_by_role('button', name='Yeni satış', exact=True).click()
+    sale.get_by_label('Müşteri', exact=True).select_option('general')
+    sale.get_by_label('Ürün', exact=True).select_option(item['id'])
+    sale.get_by_label('Miktar', exact=True).fill('0,11')
+    sale.get_by_label('Tahsilat hesabı', exact=True).select_option(index=1)
+    sale.get_by_label('Satır iskontosu', exact=True).select_option('Amount')
+    sale.get_by_label('İskonto değeri', exact=True).fill('1,10')
+    sale.get_by_label('İskonto nedeni', exact=True).fill('Sınırda tutar indirimi')
+    sale.get_by_role('button', name='Satışı kaydet', exact=True).click(); expect(sale).not_to_be_visible()
+    expect(staff.locator('[data-action=sale-details]')).to_have_count(2)
+    owner.get_by_role('button', name='Kasiyer yetkileri', exact=True).click()
+    expect(dialog).to_contain_text('Kasiyer görevlendirildi')
+    dialog.get_by_label('Çalışma rolü', exact=True).select_option('Employee')
+    dialog.get_by_label('Yetki değişikliği nedeni', exact=True).fill('Satış izni kaldırıldı')
+    dialog.get_by_role('button', name='Yetkileri kaydet').click(); expect(dialog).not_to_be_visible()
+    staff.get_by_role('button', name='Yenile', exact=True).click()
+    expect(staff.get_by_role('button', name='Satışlar', exact=True)).to_have_count(0)
+    owner_context.close(); staff_context.close()
+
+
+def cash_count_flow(browser, errors):
+    context = browser.new_context(viewport={'width': 1440, 'height': 1000}, locale='tr-TR', timezone_id='Europe/Istanbul')
+    page = context.new_page(); page.on('pageerror', lambda error: errors.append(str(error)))
+    signup(page, 'Kasa Sahibi', f'cashcount-{uuid.uuid4().hex}@example.test')
+    page.get_by_label('İşletme adı', exact=True).fill('Sayım İşletmesi')
+    page.get_by_role('button', name='İşletmemi oluştur').click()
+    expect(page.get_by_role('heading', name='Merhaba, Kasa')).to_be_visible()
+    tenant = page.request.get(BASE + '/api/v1/tenants').json()[0]['tenantId']
+    api_base = BASE + f'/api/v1/tenants/{tenant}'
+    today = date.fromisoformat(page.request.get(api_base + '/sales/receivables').json()['today'])
+    day = today.isoformat(); yesterday = (today - timedelta(days=1)).isoformat()
+    def post(path, body):
+        token = page.request.get(BASE + '/api/v1/auth/csrf').json()['requestToken']
+        response = page.request.post(api_base + path, headers={'X-CSRF-TOKEN': token, 'Idempotency-Key': str(uuid.uuid4())}, data=body)
+        assert response.status == 201, response.text()
+        return response.json()
+    cash = post('/financial-accounts', {'code': 'SAYIM', 'name': 'Sayım kasası', 'kind': 'Cash', 'openingDate': yesterday, 'openingBalance': 1000})['account']['id']
+    bank = post('/financial-accounts', {'code': 'BANKA', 'name': 'Banka', 'kind': 'Bank', 'openingDate': yesterday, 'openingBalance': 500})['account']['id']
+    post('/account-transfers', {'sourceAccountId': bank, 'targetAccountId': cash, 'amount': 100, 'operationDate': day})
+    page.reload(); nav(page, 'Kasa ve banka')
+    expect(page.get_by_role('button', name='BANKA gün sonu sayımı', exact=True)).to_have_count(0)
+    page.get_by_role('button', name='SAYIM gün sonu sayımı', exact=True).click()
+    dialog = page.get_by_role('dialog')
+    expect(dialog.locator('[data-cash-expected]')).to_contain_text('1.100,00')
+    expect(dialog.locator('.cash-activity')).to_contain_text('Kasa Sahibi')
+    # New ledger movement after preview forces an explicit review, preserving no stale count.
+    post('/account-transfers', {'sourceAccountId': cash, 'targetAccountId': bank, 'amount': 25, 'operationDate': day})
+    dialog.get_by_label('Sayılan nakit (₺)', exact=True).fill('1100')
+    dialog.get_by_role('button', name='Sayımı kaydet', exact=True).click()
+    expect(dialog.locator('[data-cash-expected]')).to_contain_text('1.075,00')
+    expect(dialog.get_by_label('Sayılan nakit (₺)', exact=True)).to_have_value('')
+    assert page.request.get(api_base + f'/financial-accounts/{cash}/cash-counts').json()['totalCount'] == 0
+    dialog.get_by_label('Sayılan nakit (₺)', exact=True).fill('1070')
+    expect(dialog.locator('[data-cash-difference]')).to_contain_text(re.compile(r'eksiği:.*5,00'))
+    dialog.get_by_role('button', name='Sayımı kaydet', exact=True).click()
+    expect(dialog.get_by_label('Sayım açıklaması', exact=True)).to_have_attribute('required', '')
+    dialog.get_by_label('Sayım açıklaması', exact=True).fill('Bozuk para farkı')
+    path = api_base + f'/financial-accounts/{cash}/cash-counts'
+    def lose_response(route):
+        if route.request.method != 'POST': route.continue_(); return
+        response = route.fetch(); assert response.status == 201, response.text(); route.abort('failed')
+    page.route('**/cash-counts', lose_response, times=1)
+    dialog.get_by_role('button', name='Sayımı kaydet', exact=True).click()
+    expect(dialog.get_by_role('button', name='Kaydı kontrol et / tekrar dene', exact=True)).to_be_visible()
+    page.reload(); nav(page, 'Kasa ve banka')
+    page.get_by_role('button', name='Kasa sayımı sonucunu kontrol et', exact=True).click()
+    dialog.get_by_role('button', name='Kaydı kontrol et / tekrar dene', exact=True).click()
+    expect(dialog.get_by_role('heading', name='Son sayım · 1. kayıt', exact=True)).to_be_visible()
+    assert page.request.get(path).json()['totalCount'] == 1
+    assert page.request.get(api_base + f'/financial-accounts/{cash}').json()['account']['balance'] == 1075
+    dialog.get_by_label('Sayılan nakit (₺)', exact=True).fill('1075')
+    expect(dialog.locator('[data-cash-difference]')).to_contain_text('Fark yok')
+    dialog.get_by_role('button', name='Yeniden sayım kaydet', exact=True).click()
+    expect(dialog.get_by_role('heading', name='Son sayım · 2. kayıt', exact=True)).to_be_visible()
+    assert page.request.get(path).json()['totalCount'] == 2
+    dialog.get_by_role('button', name='Pencereyi kapat', exact=True).click()
+    # Late posting invalidates the count snapshot, but does not change its recorded amounts.
+    post('/account-transfers', {'sourceAccountId': bank, 'targetAccountId': cash, 'amount': 25, 'operationDate': yesterday})
+    page.get_by_role('button', name='SAYIM gün sonu sayımı', exact=True).click()
+    expect(dialog).to_contain_text('Yeniden sayım ve kontrol gerekiyor.')
+    expect(dialog.locator('[data-cash-expected]')).to_contain_text('1.100,00')
+    page.set_viewport_size({'width': 390, 'height': 844})
+    no_overflow(page)
+    page.screenshot(path=str(ARTIFACTS / 'kasa-gun-sonu-telefon.png'), full_page=True)
+    context.close()
+
+
+def party_opening_flow(browser, errors):
+    context = browser.new_context(viewport={'width': 1440, 'height': 1000}, locale='tr-TR', timezone_id='Europe/Istanbul')
+    page = context.new_page(); page.on('pageerror', lambda error: errors.append(str(error)))
+    signup(page, 'Devir Sahibi', f'opening-{uuid.uuid4().hex}@example.test')
+    page.get_by_label('İşletme adı', exact=True).fill('Devir İşletmesi')
+    page.get_by_role('button', name='İşletmemi oluştur').click()
+    expect(page.get_by_role('heading', name='Merhaba, Devir')).to_be_visible()
+    tenant = page.request.get(BASE + '/api/v1/tenants').json()[0]['tenantId']; api_base = BASE + f'/api/v1/tenants/{tenant}'
+    def post(path, body):
+        token = page.request.get(BASE + '/api/v1/auth/csrf').json()['requestToken']
+        response = page.request.post(api_base + path, headers={'X-CSRF-TOKEN': token, 'Idempotency-Key': str(uuid.uuid4())}, data=body)
+        assert response.status == 201, response.text()
+        return response.json()
+    party = post('/parties', {'code': 'DEVIR', 'name': 'Çift rollü cari', 'isCustomer': True, 'isSupplier': True})['id']
+    path = f'/parties/{party}/opening-balances'
+    page.reload(); nav(page, 'Cariler')
+    page.locator('[data-action=party-details]').first.click()
+    dialog = page.get_by_role('dialog'); dialog.get_by_role('button', name='Devir bakiyesi', exact=True).click()
+    expect(dialog.get_by_role('heading', name='Cari devir bakiyesi', exact=True)).to_be_visible()
+    dialog.get_by_label('Devir tutarı (₺)', exact=True).fill('1000')
+    dialog.get_by_label('Devir tarihi', exact=True).fill('2026-10-01')
+    dialog.get_by_label('Devir / düzeltme açıklaması', exact=True).fill('Eski defter bakiyesi')
+    def lose_response(route):
+        if route.request.method != 'POST': route.continue_(); return
+        response = route.fetch(); assert response.status == 201, response.text(); route.abort('failed')
+    page.route('**/opening-balances', lose_response, times=1)
+    dialog.get_by_role('button', name='Devri kaydet', exact=True).click()
+    expect(dialog.get_by_role('button', name='Kaydı kontrol et / tekrar dene', exact=True)).to_be_visible()
+    page.reload(); nav(page, 'Cariler'); page.get_by_role('button', name='Devir sonucunu kontrol et', exact=True).click()
+    dialog.get_by_role('button', name='Kaydı kontrol et / tekrar dene', exact=True).click()
+    expect(dialog.get_by_label('Devir tutarı (₺)', exact=True)).to_have_value('1000')
+    expect(dialog.get_by_label('Devir tarihi', exact=True)).to_be_disabled()
+    assert page.request.get(api_base + path).json()['totalCount'] == 1
+    dialog.get_by_label('Devir türü', exact=True).select_option('Supplier')
+    dialog.get_by_label('Devir tutarı (₺)', exact=True).fill('600')
+    dialog.get_by_label('Devir tarihi', exact=True).fill('2026-10-01')
+    dialog.get_by_label('Devir / düzeltme açıklaması', exact=True).fill('Eski tedarikçi borcu')
+    dialog.get_by_role('button', name='Devri kaydet', exact=True).click()
+    expect(dialog).to_contain_text('Tedarikçi devri · 1. sürüm')
+    # Corrections use the new total, rather than adding the total again.
+    dialog.get_by_label('Devir tutarı (₺)', exact=True).fill('750')
+    dialog.get_by_label('Devir / düzeltme açıklaması', exact=True).fill('Defter tekrar kontrol edildi')
+    dialog.get_by_role('button', name='Devri kaydet', exact=True).click()
+    expect(dialog).to_contain_text('Müşteri devri · 2. sürüm')
+    assert page.request.get(api_base + path).json()['totalCount'] == 3
+    assert page.request.get(api_base + f'/parties/{party}/statement').json()['closingBalance'] == 150
+    # An owner in another tab changes the same side while the form remains open.
+    post(path, {'side': 'Customer', 'balance': 900, 'operationDate': '2026-10-01', 'expectedRevision': 2, 'reason': 'Diğer oturum düzeltmesi'})
+    dialog.get_by_label('Devir tutarı (₺)', exact=True).fill('700')
+    dialog.get_by_label('Devir / düzeltme açıklaması', exact=True).fill('Eski ekrandan deneme')
+    dialog.get_by_role('button', name='Devri kaydet', exact=True).click()
+    expect(dialog.get_by_label('Devir tutarı (₺)', exact=True)).to_have_value('900')
+    dialog.get_by_label('Devir tutarı (₺)', exact=True).fill('0')
+    dialog.get_by_label('Devir / düzeltme açıklaması', exact=True).fill('Hatalı müşteri devri sıfırlandı')
+    dialog.get_by_role('button', name='Devri kaydet', exact=True).click()
+    expect(dialog).to_contain_text('Müşteri devri · 4. sürüm')
+    assert page.request.get(api_base + f'/parties/{party}/statement').json()['closingBalance'] == -600
+    dialog.get_by_role('button', name='Cari ekstreyi aç', exact=True).click()
+    expect(dialog).to_contain_text('Cari devir / düzeltme')
+    expect(dialog).to_contain_text('DV-2026-000001')
+    assert page.request.get(api_base + '/sales').json() == []
+    assert page.request.get(api_base + '/goods-receipts').json() == []
+    assert page.request.get(api_base + '/financial-accounts').json()['entries'] == []
+    dialog.get_by_role('button', name='Pencereyi kapat', exact=True).click()
+    page.locator('[data-action=party-details]').first.click()
+    dialog.get_by_role('button', name='Devir bakiyesi', exact=True).click()
+    page.set_viewport_size({'width': 390, 'height': 844}); no_overflow(page)
+    page.screenshot(path=str(ARTIFACTS / 'cari-devir-telefon.png'), full_page=True)
+    context.close()
+
+
+def collection_flow(browser, errors):
+    context=browser.new_context(viewport={'width':1440,'height':1000},locale='tr-TR',timezone_id='Europe/Istanbul')
+    page=context.new_page(); page.on('pageerror',lambda error:errors.append(str(error)))
+    signup(page,'Tahsilat Sahibi',f'collection-{uuid.uuid4().hex}@example.test')
+    page.get_by_label('İşletme adı',exact=True).fill('Toplu Tahsilat İşletmesi')
+    page.get_by_role('button',name='İşletmemi oluştur').click()
+    expect(page.get_by_role('heading',name='Merhaba, Tahsilat')).to_be_visible()
+    tenant=page.request.get(BASE+'/api/v1/tenants').json()[0]['tenantId']; api_base=BASE+f'/api/v1/tenants/{tenant}'
+    def post(path,body):
+        token=page.request.get(BASE+'/api/v1/auth/csrf').json()['requestToken']
+        response=page.request.post(api_base+path,headers={'X-CSRF-TOKEN':token,'Idempotency-Key':str(uuid.uuid4())},data=body)
+        assert response.status==201,response.text()
+        return response.json()
+    party=post('/parties',{'code':'TOPLU','name':'Toplu Tahsilat Müşterisi','isCustomer':True,'isSupplier':True})['id']
+    cash=post('/financial-accounts',{'code':'KASA','name':'Nakit','kind':'Cash','openingDate':'2026-10-01','openingBalance':1000})['account']['id']
+    pos=post('/financial-accounts',{'code':'POS','name':'POS','kind':'Pos','openingDate':'2026-10-01','openingBalance':0})['account']['id']
+    product=post('/products',{'sku':'TOPLU','name':'Hizmet','kind':'Service','unitPrice':120,'taxRate':20,'priceMode':'TaxInclusive'})['id']
+    opening=post(f'/parties/{party}/opening-balances',{'side':'Customer','balance':500,'operationDate':'2026-10-01','expectedRevision':0,'reason':'Devir'})['id']
+    for _ in range(2): post('/sales',{'customerId':party,'operationDate':'2026-10-20','lines':[{'productId':product,'quantity':1,'unitPrice':120,'taxRate':20,'priceMode':'TaxInclusive'}]})
+    path=f'/parties/{party}/collections'
+    page.reload(); nav(page,'Cariler'); page.locator('[data-action=party-details]').first.click()
+    dialog=page.get_by_role('dialog'); dialog.get_by_role('button',name='Toplu tahsilat',exact=True).click()
+    expect(dialog).to_contain_text('740,00')
+    total=dialog.get_by_label('Toplam tahsilat (₺)',exact=True)
+    total.fill('300'); dialog.get_by_label('Tahsilat hesabı',exact=True).select_option(cash)
+    dialog.get_by_role('button',name='Tahsilatı ve dağılımı kaydet',exact=True).click()
+    assert total.evaluate('(x)=>!x.validity.valid')
+    opening_row=dialog.locator('[data-collection-part][data-kind=Opening]')
+    sale_row=dialog.locator('[data-collection-part][data-kind=Sale]').first
+    opening_row.locator('input').fill('200'); sale_row.locator('input').fill('100')
+    expect(dialog.locator('[data-collection-preview]')).to_contain_text('Dağıtılmayan:')
+    def lose_response(route):
+        if route.request.method!='POST': route.continue_(); return
+        response=route.fetch(); assert response.status==201,response.text(); route.abort('failed')
+    page.route('**/collections',lose_response,times=1)
+    dialog.get_by_role('button',name='Tahsilatı ve dağılımı kaydet',exact=True).click()
+    expect(dialog.get_by_role('button',name='Kaydı kontrol et / tekrar dene',exact=True)).to_be_visible()
+    page.reload(); nav(page,'Cariler'); page.get_by_role('button',name='Toplu tahsilat sonucunu kontrol et',exact=True).click()
+    dialog.get_by_role('button',name='Kaydı kontrol et / tekrar dene',exact=True).click()
+    expect(dialog.get_by_role('heading',name='TT-2026-000001',exact=True)).to_be_visible()
+    assert page.request.get(api_base+path).json()['totalCount']==1
+    assert page.request.get(api_base+f'/financial-accounts/{cash}').json()['account']['balance']==1300
+    assert page.request.get(api_base+path+'/open-items').json()['totalAmount']==440
+    dialog.get_by_role('button',name='Açık kalemlere dön',exact=True).click()
+    dialog.get_by_label('Toplam tahsilat (₺)',exact=True).fill('200')
+    dialog.get_by_label('Tahsilat hesabı',exact=True).select_option(cash)
+    dialog.get_by_role('button',name='Eskiden yeniye dağıt',exact=True).click()
+    expect(dialog.locator('[data-collection-part][data-kind=Opening] input')).to_have_value('200.00')
+    post(f'/parties/{party}/opening-balances',{'side':'Customer','balance':250,'operationDate':'2026-10-01','expectedRevision':1,'reason':'Doğrulanan devir'})
+    dialog.get_by_role('button',name='Tahsilatı ve dağılımı kaydet',exact=True).click()
+    expect(dialog.get_by_label('Toplam tahsilat (₺)',exact=True)).to_have_value('')
+    expect(dialog.locator('[data-collection-part][data-kind=Opening]')).to_contain_text('50,00')
+    assert page.request.get(api_base+path).json()['totalCount']==1
+    dialog.get_by_label('Toplam tahsilat (₺)',exact=True).fill('100')
+    dialog.get_by_label('Tahsilat hesabı',exact=True).select_option(cash)
+    dialog.get_by_role('button',name='Eskiden yeniye dağıt',exact=True).click()
+    dialog.get_by_role('button',name='Tahsilatı ve dağılımı kaydet',exact=True).click()
+    expect(dialog.get_by_role('heading',name='TT-2026-000002',exact=True)).to_be_visible()
+    assert page.request.get(api_base+path+'/open-items').json()['totalAmount']==90
+    statement=page.request.get(api_base+f'/parties/{party}/statement').json()
+    assert len([x for x in statement['entries'] if x['type']=='CustomerCollection'])==2
+    assert len([x for x in statement['entries'] if x['type']=='Payment'])==0
+    assert statement['closingBalance']==90
+    movements=page.request.get(api_base+f'/financial-accounts/{cash}').json()['movements']
+    assert len([x for x in movements if x['source']=='CustomerCollection'])==2
+    assert len([x for x in movements if x['source']=='SalePayment'])==0
+    dialog.get_by_role('button',name='Açık kalemlere dön',exact=True).click()
+    dialog.get_by_label('Toplam tahsilat (₺)',exact=True).fill('90')
+    dialog.get_by_label('Tahsilat yöntemi',exact=True).select_option('Card')
+    dialog.get_by_label('Tahsilat hesabı',exact=True).select_option(pos)
+    dialog.get_by_role('button',name='Eskiden yeniye dağıt',exact=True).click()
+    dialog.get_by_role('button',name='Tahsilatı ve dağılımı kaydet',exact=True).click()
+    expect(dialog.get_by_role('heading',name='TT-2026-000003',exact=True)).to_be_visible()
+    assert page.request.get(api_base+path+'/open-items').json()['totalCount']==0
+    assert page.request.get(api_base+f'/financial-accounts/{cash}').json()['account']['balance']==1400
+    assert page.request.get(api_base+f'/financial-accounts/{pos}').json()['account']['balance']==90
+    dialog.get_by_role('button',name='Açık kalemlere dön',exact=True).click()
+    expect(dialog).to_contain_text('Bu müşteride açık satış veya pozitif devir kalemi yok.')
+    page.set_viewport_size({'width':390,'height':844}); no_overflow(page)
+    page.screenshot(path=str(ARTIFACTS/'toplu-tahsilat-telefon.png'),full_page=True)
+    context.close()
+
+
+def sales_memory_flow(browser, errors):
+    context=browser.new_context(viewport={'width':1440,'height':1000},locale='tr-TR',timezone_id='Europe/Istanbul')
+    page=context.new_page(); page.on('pageerror',lambda error:errors.append(str(error)))
+    signup(page,'Fiyat Sahibi',f'memory-{uuid.uuid4().hex}@example.test')
+    page.get_by_label('İşletme adı',exact=True).fill('Fiyat Hafızası İşletmesi'); page.get_by_role('button',name='İşletmemi oluştur').click()
+    expect(page.get_by_role('heading',name='Merhaba, Fiyat')).to_be_visible()
+    tenant=page.request.get(BASE+'/api/v1/tenants').json()[0]['tenantId']; api_base=BASE+f'/api/v1/tenants/{tenant}'
+    today=page.request.get(api_base+'/sales/receivables').json()['today']
+    def send(actor,method,path,body):
+        token=actor.request.get(BASE+'/api/v1/auth/csrf').json()['requestToken']
+        response=actor.request.fetch(api_base+path,method=method,headers={'X-CSRF-TOKEN':token,'Idempotency-Key':str(uuid.uuid4())},data=body)
+        assert response.status in (200,201),response.text()
+        return response.json()
+    def post(path,body): return send(page,'POST',path,body)
+    customer=post('/parties',{'code':'MEM','name':'Fiyat Müşterisi','isCustomer':True})['id']
+    other=post('/parties',{'code':'OTHER','name':'Başka Müşteri','isCustomer':True})['id']
+    cash=post('/financial-accounts',{'code':'KASA','name':'Nakit','kind':'Cash','openingDate':'2026-10-01','openingBalance':1000})['account']['id']
+    product=post('/products',{'sku':'MEM','name':'Eski ürün adı','kind':'Stock','unitPrice':100,'taxRate':20,'priceMode':'TaxInclusive','initialStockQuantity':10,'initialUnitCost':10,'initialStockDate':'2026-10-01'})['id']
+    service=post('/products',{'sku':'SERVICE','name':'Hizmet','kind':'Service','unitPrice':50,'taxRate':20,'priceMode':'TaxInclusive'})['id']
+    source=post('/sales',{'customerId':customer,'operationDate':'2026-10-21','reference':'PRIVATE OLD REF','immediatePayment':{'accountId':cash,'method':'Cash'},'lines':[{'productId':product,'quantity':2,'unitPrice':100,'taxRate':20,'priceMode':'TaxInclusive','discountKind':'Percentage','discountValue':10,'discountReason':'PRIVATE OLD DISCOUNT'}]})
+    post(f'/sales/{source["id"]}/returns',{'operationDate':'2026-10-22','reason':'Bir ürün iade','lines':[{'saleLineId':source['lines'][0]['id'],'quantity':1}]})
+    page.reload(); nav(page,'Satışlar'); page.get_by_role('button',name='Yeni satış',exact=True).click(); dialog=page.get_by_role('dialog')
+    dialog.locator('[name=draftTitle]').fill('Korunacak sepet'); dialog.get_by_label('Müşteri',exact=True).select_option(other); dialog.get_by_label('Ürün',exact=True).select_option(service)
+    dialog.get_by_role('button',name='Pencereyi kapat',exact=True).click()
+    current=page.request.get(api_base+f'/products/{product}').json()
+    send(page,'PUT',f'/products/{product}',{'name':'Güncel ürün adı','category':None,'brand':None,'unitPrice':150,'taxRate':10,'priceMode':'TaxExclusive','version':current['version'],'reason':'Yeni fiyat'})
+    def open_source():
+        page.reload(); nav(page,'Satışlar'); page.locator(f'[data-action=sale-details][data-id="{source["id"]}"]').click()
+        dialog.get_by_role('button',name='Bu satıştan yeni sepet',exact=True).click()
+        expect(dialog.get_by_role('heading',name='Yeni satış',exact=True)).to_be_visible()
+    open_source()
+    expect(dialog.get_by_label('Müşteri',exact=True)).to_have_value(customer)
+    expect(dialog.get_by_label('Miktar',exact=True)).to_have_value('2')
+    expect(dialog.get_by_label('Birim satış fiyatı (₺)',exact=True)).to_have_value('150')
+    expect(dialog.get_by_label('KDV (%)',exact=True)).to_have_value('10')
+    expect(dialog.locator('[name=priceMode]')).to_have_value('TaxExclusive')
+    expect(dialog.locator('[name=discountKind]')).to_have_value('None')
+    expect(dialog.locator('[name=reference]')).to_have_value('')
+    expect(dialog.locator('[name=dueDate]')).to_have_value('')
+    expect(dialog.locator('[name=settlement]')).to_have_value('Credit')
+    expect(dialog.get_by_label('İşlem tarihi',exact=True)).to_have_value(today)
+    expect(dialog).to_contain_text('Orijinal miktarlar güncel fiyatlarla aktarıldı')
+    assert len(page.request.get(api_base+'/sales').json())==1
+    saved=page.evaluate("() => JSON.parse(Object.entries(localStorage).find(([k])=>k.startsWith('islek.sale-drafts.v1.'))[1]).drafts")
+    assert len(saved)==2 and any(x['title']=='Korunacak sepet' for x in saved)
+    assert all(x['id']!=source['id'] for x in saved)
+    region=dialog.locator('[data-price-memory]'); expect(region).to_contain_text(source['number']); expect(region).to_contain_text('İskonto sonrası birim:')
+    dialog.get_by_role('button',name='İskonto sonrası son fiyatı kullan',exact=True).click()
+    expect(dialog.get_by_label('Birim satış fiyatı (₺)',exact=True)).to_have_value('90')
+    expect(dialog.get_by_label('KDV (%)',exact=True)).to_have_value('20')
+    expect(dialog.locator('[name=priceMode]')).to_have_value('TaxInclusive'); expect(dialog.locator('[name=discountKind]')).to_have_value('None')
+    dialog.get_by_role('button',name='Satışı kaydet',exact=True).click(); expect(dialog).not_to_be_visible()
+    sales=page.request.get(api_base+'/sales').json(); assert len(sales)==2
+    fresh=next(x for x in sales if x['id']!=source['id']); assert fresh['paidAmount']==0 and fresh['totalAmount']==180 and fresh['operationDate']==today
+    unchanged=page.request.get(api_base+f'/sales/{source["id"]}').json(); assert unchanged['lines'][0]['unitPrice']==100 and unchanged['lines'][0]['discountKind']=='Percentage' and unchanged['reference']=='PRIVATE OLD REF'
+    # A delayed price lookup must not overwrite another customer's result or manual price.
+    page.get_by_role('button',name='Yeni satış',exact=True).click()
+    dialog.get_by_label('Müşteri',exact=True).select_option(other); dialog.get_by_label('Ürün',exact=True).select_option(product)
+    dialog.get_by_label('Birim satış fiyatı (₺)',exact=True).fill('125')
+    page.evaluate("""() => { window.__memoryFetch=window.fetch; window.fetch=async (...args)=>{ const r=await window.__memoryFetch(...args); if(String(args[0]).includes('last-customer-price') && String(args[0]).includes('customerId=' + window.__memoryCustomer)) await new Promise(resolve=>window.__releaseMemory=resolve); return r; }; }""")
+    page.evaluate('(id)=>window.__memoryCustomer=id',customer)
+    dialog.get_by_label('Müşteri',exact=True).select_option(customer); page.wait_for_function("() => typeof window.__releaseMemory==='function'")
+    dialog.get_by_label('Müşteri',exact=True).select_option(other)
+    expect(dialog.locator('[data-price-memory]')).to_contain_text('önceki satış fiyatı bulunamadı')
+    page.evaluate('window.__releaseMemory(); window.fetch=window.__memoryFetch;')
+    expect(dialog.locator('[data-price-memory]')).to_contain_text('önceki satış fiyatı bulunamadı')
+    expect(dialog.get_by_label('Birim satış fiyatı (₺)',exact=True)).to_have_value('125')
+    dialog.get_by_role('button',name='Pencereyi kapat',exact=True).click()
+    # The repeated quantities must still fit today's stock, even if the source sale was valid.
+    post('/sales',{'customerId':customer,'operationDate':today,'lines':[{'productId':product,'quantity':6,'unitPrice':150,'taxRate':10,'priceMode':'TaxExclusive'}]})
+    before=len(page.request.get(api_base+'/sales').json()); open_source()
+    expect(dialog.locator('[data-draft-warnings]')).to_contain_text('güncel stok 1')
+    dialog.get_by_role('button',name='Satışı kaydet',exact=True).click()
+    expect(dialog.locator('.form-error')).to_contain_text('güncel stok 1')
+    assert len(page.request.get(api_base+'/sales').json())==before
+    dialog.get_by_role('button',name='Vazgeç',exact=True).click()
+    current=page.request.get(api_base+f'/products/{product}').json()
+    send(page,'PUT',f'/products/{product}/status',{'isActive':False,'version':current['version'],'reason':'Arşiv'})
+    open_source(); expect(dialog.locator('[data-draft-warnings]')).to_contain_text('arşivde')
+    dialog.get_by_role('button',name='Satışı kaydet',exact=True).click(); expect(dialog.locator('.form-error')).to_contain_text('arşivde')
+    page.set_viewport_size({'width':390,'height':844}); no_overflow(page)
+    page.screenshot(path=str(ARTIFACTS/'satis-tekrar-fiyat-telefon.png'),full_page=True)
+    dialog.get_by_role('button',name='Vazgeç',exact=True).click(); page.set_viewport_size({'width':1440,'height':1000})
+    # General Customer gets a new immediate sale with no previous account or payment copied.
+    general=post('/sales',{'useGeneralCustomer':True,'operationDate':today,'immediatePayment':{'accountId':cash,'method':'Cash'},'lines':[{'productId':service,'quantity':1,'unitPrice':50,'taxRate':20,'priceMode':'TaxInclusive','discountKind':'Percentage','discountValue':20,'discountReason':'Önceki kampanya'}]})
+    page.reload(); nav(page,'Satışlar'); page.locator(f'[data-action=sale-details][data-id="{general["id"]}"]').click()
+    dialog.get_by_role('button',name='Bu satıştan yeni sepet',exact=True).click()
+    expect(dialog.get_by_label('Müşteri',exact=True)).to_have_value('general'); expect(dialog.locator('[name=settlement]')).to_have_value('Immediate')
+    expect(dialog.get_by_label('Tahsilat hesabı',exact=True)).to_have_value(''); expect(dialog.locator('[name=discountKind]')).to_have_value('None')
+    expect(dialog.locator('[data-price-memory]')).not_to_be_visible()
+    dialog.get_by_role('button',name='Vazgeç',exact=True).click()
+    # A positive effective price smaller than four decimals must never turn into a free price.
+    tiny=post('/products',{'sku':'TINY','name':'Küçük birim','kind':'Service','unitPrice':0.0001,'taxRate':0,'priceMode':'TaxExclusive'})['id']
+    post('/sales',{'customerId':customer,'operationDate':today,'lines':[{'productId':tiny,'quantity':1000000,'unitPrice':0.0001,'taxRate':0,'priceMode':'TaxExclusive','discountKind':'Amount','discountValue':99.99,'discountReason':'Yuvarlama sınırı'}]})
+    page.get_by_role('button',name='Yeni satış',exact=True).click()
+    dialog.get_by_label('Müşteri',exact=True).select_option(customer); dialog.get_by_label('Ürün',exact=True).select_option(tiny)
+    expect(dialog.locator('[data-price-memory]')).to_contain_text('yuvarlanmış sıfır otomatik uygulanamaz')
+    expect(dialog.get_by_role('button',name='İskonto sonrası son fiyatı kullan',exact=True)).to_be_disabled()
+    expect(dialog.get_by_label('Birim satış fiyatı (₺)',exact=True)).to_have_value('0.0001')
+    dialog.get_by_role('button',name='Vazgeç',exact=True).click()
+    # Cashier sees only their own last sale; price permission remains required in the UI.
+    staff_context=browser.new_context(viewport={'width':1440,'height':1000},locale='tr-TR')
+    staff=staff_context.new_page(); staff.on('pageerror',lambda error:errors.append(str(error)))
+    signup(staff,'Fiyat Kasiyeri',f'memory-cashier-{uuid.uuid4().hex}@example.test')
+    uid=staff.request.get(BASE+'/api/v1/auth/me').json()['userId']; member=post('/memberships',{'userId':uid})
+    send(page,'PUT',f'/memberships/{member["id"]}/sales-permissions',{'role':'Cashier','canCollectPayments':False,'canSellOnCredit':True,'canReturnSales':False,'canRefundSales':False,'canChangeSalePrices':False,'maxDiscountPercent':0,'version':member['version'],'reason':'Kasiyer görevi'})
+    own=send(staff,'POST','/sales',{'customerId':customer,'operationDate':today,'lines':[{'productId':service,'quantity':1,'unitPrice':50,'taxRate':20,'priceMode':'TaxInclusive'}]})
+    staff.reload(); nav(staff,'Satışlar'); staff.locator(f'[data-action=sale-details][data-id="{own["id"]}"]').click()
+    sd=staff.get_by_role('dialog'); sd.get_by_role('button',name='Bu satıştan yeni sepet',exact=True).click()
+    expect(sd.get_by_label('Birim satış fiyatı (₺)',exact=True)).to_be_disabled()
+    expect(sd.locator('[data-price-memory]')).to_contain_text('Kendi satışların')
+    expect(sd.get_by_role('button',name='Son fiyatı kullan',exact=True)).to_be_disabled()
+    staff_context.close(); context.close()
+
+
 def run_browser():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel='chrome', headless=True)
         errors = []
+        if '--sales-memory-only' in sys.argv:
+            sales_memory_flow(browser,errors); assert not errors,errors; browser.close()
+            print('Son fiyat/tekrar sepet/güncel kart/stok/arşiv/taslak/yarış/Genel Müşteri/kasiyer UI kontrolleri geçti.',flush=True)
+            return
+        if '--collections-only' in sys.argv:
+            collection_flow(browser,errors); assert not errors,errors; browser.close()
+            print('Toplu tahsilat/dağılım/devir/satış/hesap/geçmiş/kayıp yanıt/telefon UI kontrolleri geçti.',flush=True)
+            return
+        if '--party-openings-only' in sys.argv:
+            party_opening_flow(browser, errors); assert not errors, errors; browser.close()
+            print('Cari devir/düzeltme/ekstre/rol ayrımı/kayıp yanıt/telefon UI kontrolleri geçti.', flush=True)
+            return
+        if '--cash-count-only' in sys.argv:
+            cash_count_flow(browser, errors); assert not errors, errors; browser.close()
+            print('Kasa sayımı/fark/güncelleme/geçmiş/kayıp yanıt/telefon UI kontrolleri geçti.', flush=True)
+            return
+        if '--cashier-only' in sys.argv:
+            cashier_flow(browser, errors); assert not errors, errors; browser.close()
+            print('Kasiyer yetki/satış/iskonto/gizlilik/iptal UI kontrolleri geçti.', flush=True)
+            return
+        if '--sale-drafts-only' in sys.argv:
+            sale_draft_flow(browser, errors); assert not errors, errors; browser.close()
+            print('Sepet taslağı/bekletme/yenileme/fiyat-stok/sekme/izolasyon kontrolleri geçti.', flush=True)
+            return
+        if '--mixed-checkout-only' in sys.argv:
+            mixed_checkout_flow(browser, errors); assert not errors, errors; browser.close()
+            print('Karma ödeme/hesaplar/toplam/yuvarlama/güvenli tekrar UI kontrolleri geçti.', flush=True)
+            return
+        if '--discount-only' in sys.argv:
+            discount_flow(browser, errors); assert not errors, errors; browser.close()
+            print('İskonto/yüzde/tutar/KDV/peşin satış/özet UI kontrolleri geçti.', flush=True)
+            return
+        if '--checkout-only' in sys.argv:
+            checkout_flow(browser, errors); assert not errors, errors; browser.close()
+            print('Peşin satış/Genel Müşteri/atomik tahsilat UI kontrolleri geçti.', flush=True)
+            return
         if '--product-edit-only' in sys.argv:
             product_edit_flow(browser, errors); assert not errors, errors; browser.close()
             print('Ürün kartı/fiyat/geçmiş/arşiv UI kontrolleri geçti.', flush=True)
@@ -1124,6 +1949,15 @@ def run_browser():
             print('Barkod UI testleri geçti: elle/okuyucu, fiyat koruma, gerçek EAN-13 çözümleme, kamera hataları/izin iptali, kaynak temizliği, XSS, satış onayı ve stok düşümü.', flush=True)
             return
         if '--imports-only' not in sys.argv:
+            sales_memory_flow(browser,errors)
+            collection_flow(browser,errors)
+            party_opening_flow(browser, errors)
+            cash_count_flow(browser, errors)
+            cashier_flow(browser, errors)
+            sale_draft_flow(browser, errors)
+            mixed_checkout_flow(browser, errors)
+            discount_flow(browser, errors)
+            checkout_flow(browser, errors)
             product_edit_flow(browser, errors)
             party_contact_flow(browser, errors)
             whatsapp_file_flow(browser, errors)
@@ -1234,7 +2068,7 @@ def run_browser():
         expect(owner.get_by_text('Stok: 10 Adet', exact=True)).to_be_visible()
         nav(owner, 'Cariler')
         owner.get_by_role('button', name='Deniz İletişim ayrıntıları').click()
-        expect(owner.get_by_role('dialog')).to_contain_text('Alışlardan kalan borcunuz')
+        expect(owner.get_by_role('dialog')).to_contain_text('Tedarikçi bakiyesi (alış ve devir)')
         expect(owner.get_by_role('dialog')).to_contain_text('1.200,00')
         owner.get_by_role('dialog').get_by_role('button', name='Tamam', exact=True).click()
         nav(owner, 'Satışlar')
@@ -1313,7 +2147,7 @@ def run_browser():
         expect(owner.get_by_text('Stok: 8 Adet', exact=True)).to_be_visible()
         nav(owner, 'Cariler')
         owner.get_by_role('button', name='Deniz İletişim ayrıntıları').click()
-        expect(dialog).to_contain_text('Satışlardan kalan müşteri borcu')
+        expect(dialog).to_contain_text('Müşteri bakiyesi (satış ve devir)')
         expect(dialog).to_contain_text('240,00')
         expect(dialog).to_contain_text('1.200,00')  # supplier balance remains separate
         dialog.get_by_role('button', name='Tamam', exact=True).click()
@@ -1572,7 +2406,7 @@ def run_browser():
         dialog.get_by_role('button', name='Tamam', exact=True).click()
         nav(owner, 'Cariler')
         owner.get_by_role('button', name='Deniz İletişim ayrıntıları').click()
-        expect(dialog.locator('.details-list > div').filter(has=owner.locator('dt', has_text='Satışlardan kalan müşteri borcu'))).to_contain_text('0,00')
+        expect(dialog.locator('.details-list > div').filter(has=owner.locator('dt', has_text='Müşteri bakiyesi (satış ve devir)'))).to_contain_text('0,00')
         dialog.get_by_role('button', name='Cari ekstre', exact=True).click()
         expect(dialog.locator('.statement-table tbody tr')).to_have_count(8)
         expect(dialog.locator('.statement-table tbody tr').filter(has_text='Para iadesi')).to_have_count(2)
@@ -1602,8 +2436,8 @@ def run_browser():
         dialog.get_by_role('button', name='Tamam', exact=True).click()
         nav(owner, 'Cariler')
         owner.get_by_role('button', name='Deniz İletişim ayrıntıları').click()
-        expect(dialog.locator('.details-list > div').filter(has=owner.locator('dt', has_text='Alışlardan kalan borcunuz'))).to_contain_text('700,00')
-        expect(dialog.locator('.details-list > div').filter(has=owner.locator('dt', has_text='Satışlardan kalan müşteri borcu'))).to_contain_text('0,00')
+        expect(dialog.locator('.details-list > div').filter(has=owner.locator('dt', has_text='Tedarikçi bakiyesi (alış ve devir)'))).to_contain_text('700,00')
+        expect(dialog.locator('.details-list > div').filter(has=owner.locator('dt', has_text='Müşteri bakiyesi (satış ve devir)'))).to_contain_text('0,00')
         dialog.get_by_role('button', name='Cari ekstre', exact=True).click()
         expect(dialog.locator('.statement-table tbody tr')).to_have_count(9)
         expect(dialog.locator('.statement-table tbody tr').filter(has_text='Tedarikçi ödemesi')).to_have_count(1)
@@ -1640,7 +2474,7 @@ def run_browser():
         dialog.get_by_role('button', name='Tamam', exact=True).click()
         nav(owner, 'Cariler')
         owner.get_by_role('button', name='Deniz İletişim ayrıntıları').click()
-        expect(dialog.locator('.details-list > div').filter(has=owner.locator('dt', has_text='Alışlardan kalan borcunuz'))).to_contain_text('0,00')
+        expect(dialog.locator('.details-list > div').filter(has=owner.locator('dt', has_text='Tedarikçi bakiyesi (alış ve devir)'))).to_contain_text('0,00')
         dialog.get_by_role('button', name='Cari ekstre', exact=True).click()
         expect(dialog.locator('.statement-table tbody tr')).to_have_count(10)
         expect(dialog.locator('.statement-table tbody tr').filter(has_text='Tedarikçi ödemesi')).to_have_count(2)
@@ -1810,7 +2644,7 @@ def run_browser():
 
         nav(owner, 'Cariler')
         owner.get_by_role('button', name='Deniz İletişim ayrıntıları').click()
-        expect(dialog.locator('.details-list > div').filter(has=owner.locator('dt', has_text='Alışlardan kalan borcunuz'))).to_contain_text('0,00')
+        expect(dialog.locator('.details-list > div').filter(has=owner.locator('dt', has_text='Tedarikçi bakiyesi (alış ve devir)'))).to_contain_text('0,00')
         dialog.get_by_role('button', name='Cari ekstre', exact=True).click()
         expect(dialog.locator('.statement-table tbody tr')).to_have_count(10)
         dialog.get_by_role('button', name='Kapat', exact=True).click()
