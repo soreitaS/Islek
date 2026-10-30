@@ -53,3 +53,11 @@ python3 scripts/dev-db.py test
 ```
 
 Gerçek PostgreSQL testleri pozitif/negatif net bakiye, işlem/kayıt tarihi ayrımı, tarih sınırları, boş dönem devri, 100’den fazla hareket, aynı zaman damgasında kararlı sayfalama, RLS/üyelik/rol sınırları ve maliyet/anahtar gizliliğini kapsar. Chrome testi masaüstü/telefon ekstre, tarih filtresi, boş dönem ve geçersiz tarih aralığını doğrular.
+
+## Cari devir
+
+[Devir bakiyesi](cari-devir-bakiyesi.md) ve gerekçeli düzeltmeleri ekstrede Cari devir / düzeltme türünde gösterilir. Düzeltme yalnız farkı yazar; başlangıç tarihinden önceki devirler dönem başı bakiyesine katılır. Müşteri/tedarikçi devirleri ayrı tutulur; birleşik ekstre neti otomatik mahsup değildir.
+
+## Toplu tahsilat
+
+[Toplu tahsilat](toplu-tahsilat.md), bir ödemeyi müşteri satışlarına ve devir kalemine dağıtır. Cari ekstre ve hesapta toplam bir kez görünür; satış tahsilat geçmişinde yalnız o satışa ayrılan pay yer alır.

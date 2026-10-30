@@ -4,7 +4,7 @@
 
 **Satışlar → Yeni satış → Barkod** ile ürünü elle/okuyucuyla veya kamera üzerinden bulup ekleyebilirsiniz. Tekrar okutma mevcut tek satırın miktarını artırır ve fiyatını korur. Okutma satış kaydetmez; **Satışı kaydet** ile onaylanır. [Barkod kullanımı](barkod.md).
 
-İşletme sahibi çok satırlı satış kaydedebilir. Satış, negatif stok hareketi, pozitif müşteri borcu ve `SalePosted.v1` outbox olayı aynı PostgreSQL transaction’ında oluşur. Satış tüm tutarı borç kaydeder; satış detayından kısmi/tam tahsilat alınabilir. Satış detayından [kısmi/tam iade](satis-iadesi.md) yapılabilir. İskonto, anonim müşteri ve resmi fatura sonraki kapsamdır. [Tahsilat rehberi](tahsilat.md). Çalışan stok miktarını okuyabilir; satış yazma/okuma ve cari borç ekranları şu aşamada işletme sahibine açıktır.
+İşletme sahibi çok satırlı satış kaydedebilir. Satış, negatif stok hareketi, pozitif müşteri borcu ve `SalePosted.v1` outbox olayı aynı PostgreSQL transaction’ında oluşur. Veresiye satış tüm tutarı borç kaydeder; satış detayından kısmi/tam tahsilat alınabilir. Peşin satışta tam tahsilat ve seçilen hesap hareketi de aynı transaction içinde oluşur. Satış detayından [kısmi/tam iade](satis-iadesi.md) yapılabilir. İsimsiz peşin satış için Genel Müşteri desteği hazırdır. Satır iskontosu, karma ödeme ve sepet taslağı hazırdır; resmi fatura sonraki kapsamdır. [Tahsilat rehberi](tahsilat.md). Employee stok miktarını okuyabilir. Cashier kendi satışlarını okuyup verilen satış izinleriyle işlem yapabilir; toplam cari borçlar işletme sahibine açıktır. [Kasiyer yetkileri](kasiyer-yetkileri.md).
 
 ## Arayüzden deneme
 
@@ -14,7 +14,7 @@ python3 scripts/dev-db.py migrate
 python3 scripts/dev-db.py run-api
 ```
 
-1. [http://localhost:5289](http://localhost:5289) adresinde işletmeni seç. Ürünün stok türünde, carinin müşteri türünde olması gerekir.
+1. [http://localhost:5289](http://localhost:5289) adresinde işletmeni seç. Stok ürünü veya hizmet seçilebilir. Kayıtlı cari müşteri türünde olmalıdır; Genel Müşteri seçimi için önceden cari açılmaz.
 2. Gerekirse **Mal girişleri** ile 10 adet stok ekle.
 3. **Satışlar → Yeni satış** aç. Müşteri ve ürünü seç; satış fiyatı/KDV ürün kartından gelir ve bu satış için değiştirilebilir. Ürün kartı fiyatı değişmez.
 4. **2 adet, 120 TL, %20 KDV dahil** girip kaydet: satış toplamı **240 TL**, stok **8 adet** olur (başlangıçta 10 adet varsa).
@@ -31,7 +31,7 @@ Aynı cari müşteri ve tedarikçi olabiliyorsa alışlardan kalan borcunuz ile 
 
 ## API
 
-Yol: `/api/v1/tenants/{tenantId}/sales`, aktif Owner üyeliği gerekir.
+Yol: `/api/v1/tenants/{tenantId}/sales`, aktif Owner veya izinli Cashier üyeliği gerekir; Cashier yalnız kendi satışlarına erişir.
 
 - `GET ?limit=100`: son satışlar ve satırları; limit 1–100.
 - `GET /{id}`: mevcut işletmenin satış detayı veya 404.
@@ -62,7 +62,7 @@ Miktar pozitif, en fazla 1.000.000; fiyat 0–1.000.000.000; ikisi en fazla dör
 - Fiyat/KDV hesabı TRY, satır bazında 2 ondalık ve AwayFromZero politikasını kullanır. Belge toplamları satır toplamlarıdır.
 - Ürün adı/kodu/birimi/türü, fiyat/KDV, müşteri adı/kodu ve maliyet anlık görüntüleri saklanır. Kartın sonraki değişikliği belgeyi değiştirmez.
 - `ST-yıl-sıra` numarası işletme/yıl kapsamında kilit altında tahsis edilir. Başarısız transaction numara tüketmez. Belge/satır/hareket/outbox değiştirilemez veya silinemez; düzeltme için bağlantılı ters belge geliştirilecektir.
-- Outbox olayı atomik saklanır; arka plan dağıtıcısı henüz yoktur. Ürün/cari seçicileri ilk 100 kart, satış listesi son 100 kayıtla sınırlıdır.
+- Outbox olayı atomik saklanır; arka plan dağıtıcısı henüz yoktur. Ürün/cari seçicileri tüm kartları 100’erli sayfalarla yükler; satış listesi son 100 kayıtla sınırlıdır.
 
 ## Doğrulama
 
@@ -73,3 +73,17 @@ python3 scripts/dev-db.py check-model
 ```
 
 Gerçek PostgreSQL testleri: 10 giriş → 2 satış → stok 8/borç 240, hareketli maliyet, tükenme küsuratı, aynı ürünün birden fazla satırda satılması, son birimin eşzamanlı satışı, eşzamanlı aynı anahtar, satın almayla ortak kilit, outbox hatası sonrası rollback, tarih/fiyat hassasiyeti, maliyet gizliliği, RLS/tenant/yetki ve CSRF. Chrome testi masaüstü/telefon formu, yetersiz stok düzeltmesi ve sunucu kaydından sonra kayıp yanıt/sayfa yenilemesi/aynı isteğin güvenli tekrarını kapsar.
+
+[Genel Müşteri ve satış anında tahsilat](pesin-satis.md) eklendi. Yeni satış ekranında kayıtlı müşteriye peşin/veresiye; Genel Müşteri’ye yalnız peşin satış yapılır. Peşin satışta satış, stok ve tam tahsilat tek veritabanı işlemiyle kaydedilir.
+
+[Satır iskontosu](satir-iskontosu.md) ürün satırında yüzde/tutar indirimi ve nedenle kullanılır; KDV/tahsilat ve iadeler indirimli tutara dayanır.
+
+[Karma ödeme](karma-odeme.md): peşin satış toplamını kasa, POS ve banka satırlarına bölerek tek onayla tahsil edebilirsiniz.
+
+[Sepet taslağı ve bekletme](sepet-taslagi.md): kaydedilmemiş sepet bu tarayıcıda saklanır, geri açılırken güncel fiyat/stok kontrol edilir ve onaydan sonra mevcut satış akışıyla kaydedilir.
+
+Müşteri bakiye özeti, satış/tahsilat/iade hareketlerine ek olarak müşteri rolündeki [devir bakiyesini](cari-devir-bakiyesi.md) ve devir düzeltmelerini içerir. Satış belgelerinin ve vade listesinin kendi kalan tutarları devirden etkilenmez.
+
+## Fiyat hafızası ve tekrar sepet
+
+Müşteri ve ürün seçilince son görünür satış fiyatı satır altında gösterilir. Satış detayındaki **Bu satıştan yeni sepet** güncel fiyatlarla yeni taslak açar. Kullanım, iskonto sonrası birim ve kasiyer sınırları: [Son fiyat ve tekrar sepet](son-fiyat-ve-tekrar-sepet.md).

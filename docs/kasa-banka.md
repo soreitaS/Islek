@@ -64,3 +64,11 @@ Mevcut `/sales/{saleId}/payments`, `/sales/{saleId}/refunds`, `/goods-receipts/{
 Yanıtlarda `accountId`, `accountCode`, `accountName` belge anındaki hesap bilgilerini taşır; eski kayıtlarda null’dır. Hesap hash’e dahildir; aynı anahtar farklı hesapla kullanılırsa 409. Eksik hesap 400 `account_required`, bilinmeyen/başka işletmenin hesabı veya yöntem/tarih uyuşmazlığı 400, yetersiz nakit 409 `insufficient_cash`. Reddedilen işlemde kayıt oluşmaz.
 
 `AccountPostingTests`: üç akışın işaret/bakiyeleri, eşzamanlı kasa ödemesi, geçmiş gün kasa açığı, hesap hareketi hatasında atomik rollback, eski isteğin güvenli tekrarı ve 102 hareketle sayfalama. Chrome testi hesap seçerek tahsilat/iade/tedarikçi ödemesi yapar; kayıp yanıtların bakiyelere bir kez yansıdığını kontrol eder.
+
+## Gün sonu sayımı
+
+Nakit kasa satırındaki **Gün sonu sayımı** ile fiziksel nakit, beklenen bakiye ve gerekçeli fark kaydedilir. Hesap bakiyesi değişmez; yeniden sayımlar geçmişte tutulur. Sonradan ilgili güne hareket eklenirse tekrar kontrol uyarısı gösterilir. [Kullanım ve API](gun-sonu-kasa-sayimi.md).
+
+## Toplu tahsilat
+
+[Toplu tahsilat](toplu-tahsilat.md), bir ödemeyi müşteri satışlarına ve devir kalemine dağıtır. Cari ekstre ve hesapta toplam bir kez görünür; satış tahsilat geçmişinde yalnız o satışa ayrılan pay yer alır.

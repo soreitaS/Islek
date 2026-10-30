@@ -54,3 +54,5 @@ Belge, satırlar, stok hareketleri, negatif cari hareketi ve `SaleReturned.v1` o
 Belirsiz yanıt durumunda arayüz anahtar/gövde/satış bilgisini aynı sekmenin sessionStorage alanında kullanıcı ve işletmeye göre saklar. Sayfa yenilense ve tüm ürünler iade edilmiş olsa da **İade sonucunu kontrol et** önceki komutu güvenle tekrarlar. Fazla miktar hatasında form yerine güncel satış detayı açılır. Otomatik yeniden deneme yapılmaz.
 
 Gerçek PostgreSQL testleri kısmi/tam iade, kuruş/maliyet paylaştırma, aynı ürünün farklı fiyatlı satırları, yeni alış sonrası özgün maliyet, tahsilat sınırı/geri ödeme, eşzamanlı iade/tahsilat, outbox hatasında tam rollback, tenant RLS, yetki ve CSRF kontrollerini kapsar. Chrome testi masaüstü/telefon formu, fazla miktar, stok artışı, ekstre ve yanıt kaybından sonra tam iadenin güvenli tekrarını doğrular.
+
+Yetki güncellemesi: Owner yanında, ilgili izni verilmiş Cashier kendi satışında bu işlemi yapabilir. Employee salt okunur kalır. Ayrıntılar: [Kasiyer yetkileri](kasiyer-yetkileri.md).

@@ -76,11 +76,21 @@ Yerel PostgreSQL kurulumu, rol ayrımı, migration ve entegrasyon testleri: [Ver
 
 Kayıt → giriş → işletme açılışı → çalışan ekleme akışı ve yetkiler: [Kimlik ve üyelik rehberi](docs/kimlik-ve-uyelik.md). Tüm veri değiştiren isteklerde önce `/api/v1/auth/csrf` üzerinden alınan `X-CSRF-TOKEN` başlığı ve oturum cookie’leri gönderilir.
 
+Gün sonu nakit sayımı, gerekçeli fark ve kullanıcı bazında hareket özeti: [Kasa sayımı rehberi](docs/gun-sonu-kasa-sayimi.md). Kasa ve banka ekranındaki nakit kasa satırından açılır.
+
+Kasiyer rolü, tahsilat/iade/fiyat izinleri ve iskonto limiti: [Kasiyer yetkileri](docs/kasiyer-yetkileri.md). Ekip ekranından ayarlanır.
+
 Mal girişi kullanımı, API ve veri kuralları: [Mal girişi rehberi](docs/mal-girisi.md).
+
+Müşteriye son satış fiyatı ve geçmiş satıştan yeni sepet: [Son fiyat ve tekrar sepet](docs/son-fiyat-ve-tekrar-sepet.md). Ürün satırında fiyat geçmişi, satış detayında tekrar sepet bulunur.
 
 Satış ekranı, stok/maliyet kuralları ve API: [Satış rehberi](docs/satis.md).
 
 Tahsilat kullanımı ve API: [Tahsilat rehberi](docs/tahsilat.md).
+
+Tek tahsilatı açık satış ve müşteri devrine dağıtma: [Toplu tahsilat rehberi](docs/toplu-tahsilat.md). Cari detayındaki Toplu tahsilat düğmesinden açılır.
+
+Geçmiş müşteri/tedarikçi bakiyeleri ve gerekçeli düzeltme: [Cari devir rehberi](docs/cari-devir-bakiyesi.md). Cari detayındaki Devir bakiyesi düğmesinden açılır.
 
 Cari hareketler, dönem başı/sonu bakiye ve API: [Cari ekstre rehberi](docs/cari-ekstre.md).
 
@@ -98,7 +108,7 @@ Minimum stok ve azalan/tükenen ürünler: [Kritik stok rehberi](docs/kritik-sto
 
 **Ürünler / Cariler → CSV içe aktar** ile şablon indirme, satır hatalarını önizleme ve onaylayarak toplu kart oluşturma hazır. Dosya başına 500 kayıt; kayıp yanıt sonrası güvenli tekrar desteklenir. [CSV içe aktarma rehberi](docs/csv-ice-aktarma.md).
 
-**Ürünler / Cariler → CSV dışa aktar** ile işletmenin tüm kartları aynı şablon düzeninde indirilebilir. Arama ve ekran filtresinden bağımsızdır; Türkçe karakterler ve fiyat hassasiyeti korunur. [CSV dışa aktarma rehberi](docs/csv-disa-aktarma.md).
+**Ürünler / Cariler → CSV dışa aktar** ile otomatik Genel Müşteri kartı dışındaki tüm kartlar aynı şablon düzeninde indirilebilir. Arama ve ekran filtresinden bağımsızdır; Türkçe karakterler ve fiyat hassasiyeti korunur. [CSV dışa aktarma rehberi](docs/csv-disa-aktarma.md).
 
 **Satışlar → Yeni satış → Barkod** ile elle veya okuyucuyla ürün bulunabilir; **Kamerayla okut** ile desteklenen cihazlarda 1D barkod okunur. Aynı üründe miktar artırılır; satış kullanıcı onayıyla kaydedilir. Kamera için izin ve HTTPS veya yerel localhost gerekir. [Barkod rehberi](docs/barkod.md).
 
@@ -115,3 +125,11 @@ WhatsApp paylaşımı satış detayından **Görsel / PDF paylaş**, hatırlatma
 [24 Ekim 2026 geliştirme yol haritası ve rekabet araştırması](docs/gelistirme-yol-haritasi-2026-10-24.md): mevcut kod/doküman boşlukları, altı ürünün resmî kaynakları, pilot koşulları ve önerilen iş paketleri.
 
 [Ürün kartı ve fiyat yönetimi](docs/urun-karti-fiyat-yonetimi.md): ad, kategori/marka, satış fiyatı/KDV düzenleme; gerekçeli değişiklik geçmişi ve arşiv/etkinleştirme hazır. **Ürünler → Detay** üzerinden kullanılır.
+
+[Genel Müşteri ve peşin satış](docs/pesin-satis.md): **Satışlar → Yeni satış** ekranından nakit/kart/banka hesabına tam tahsilat; satış, stok ve tahsilat tek işlemde kaydedilir. Kayıtlı müşteride veresiye seçeneği korunur.
+
+[Satır iskontosu](docs/satir-iskontosu.md): satışta yüzde/tutar indirimi, zorunlu neden, indirim sonrası KDV/tahsilat, doğru kısmi iade ve raporlanan net iskonto hazır.
+
+[Karma ödeme](docs/karma-odeme.md): **Satışlar → Yeni satış → Peşin → Ödemeyi böl** ile aynı satışta nakit/POS/banka tahsilatları tek işlemde kaydedilir.
+
+[Sepet taslağı ve bekletme](docs/sepet-taslagi.md): bu tarayıcıda kullanıcı/işletmeye özel otomatik kayıt, yenileme sonrası devam, birden çok sepet, fiyat/stok kontrolü ve aynı sepetten mükerrer satış koruması hazır. **Satışlar → Sepetler** üzerinden kullanılır.

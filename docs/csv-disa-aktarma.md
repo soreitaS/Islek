@@ -4,7 +4,7 @@
 
 ## Dosyanın kapsamı
 
-Dosya, seçilen işletmenin **tüm kartlarını** kapsar; arama, ürün/hizmet veya müşteri/tedarikçi filtresinden etkilenmez. İlk 100 kayıtla sınırlanmaz. Boş işletmede yalnızca başlık satırı bulunur.
+Dosya, seçilen işletmenin otomatik Genel Müşteri kartı dışındaki **tüm kartlarını** kapsar; arama, ürün/hizmet veya müşteri/tedarikçi filtresinden etkilenmez. İlk 100 kayıtla sınırlanmaz. Boş işletmede yalnızca başlık satırı bulunur.
 
 Ürün dosyasının sütunları:
 
@@ -48,3 +48,5 @@ CSV tarayıcı kontrolü: `.local/browser-venv/bin/python scripts/browser/smoke-
 Cari dosyası kayıtlı telefon ve e-posta bilgilerini de içerir; boş iletişim alanları boş hücre olarak yazılır. Telefonun + işareti metin/formül korumasıyla korunur ve içe aktarmada geri alınır.
 
 Ürün şablonundaki `Kategori` ve `Marka` isteğe bağlı, en fazla 100 karakterdir. `Aktif`, `Evet` veya `Hayir` olmalıdır; arşiv durumu dışa aktarma/yeniden aktarmada korunur. Önceki dokuz sütunlu ürün dosyaları da kabul edilir; kategori/marka boş ve kart aktif olur. Arşivdeki kartlar dışa aktarmaya dahildir. [Kart düzenleme ve fiyat geçmişi](urun-karti-fiyat-yonetimi.md).
+
+Otomatik **Genel Müşteri** sistem kartı cari CSV dışa aktarımına dahil edilmez; başka işletmede ilk başarılı genel peşin satışla oluşur. Normal cari dosyalarının biçimi değişmemiştir. [Peşin satış akışı](pesin-satis.md).

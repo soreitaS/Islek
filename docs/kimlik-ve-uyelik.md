@@ -46,15 +46,15 @@ Tarayıcı istemcisi cookie’leri gönderir; tüm POST/PUT/PATCH/DELETE istekle
 | `/api/v1/tenants/{tenantId}/goods-receipts` | GET / POST | Owner; alış maliyetleri içerir; POST ayrıca Idempotency-Key ister |
 | `/api/v1/tenants/{tenantId}/goods-receipts/{id}` | GET | Owner; mal girişi detayı |
 | `/api/v1/tenants/{tenantId}/goods-receipts/supplier-balances` | GET | Owner; hareketlerden tedarikçi borcu |
-| `/api/v1/tenants/{tenantId}/sales` | GET / POST | Owner; POST ayrıca Idempotency-Key ister |
-| `/api/v1/tenants/{tenantId}/sales/{id}` | GET | Owner; maliyet içermeyen satış detayı |
-| `/api/v1/tenants/{tenantId}/sales/customer-balances` | GET | Owner; satışlardan kalan müşteri borcu |
-| `/api/v1/tenants/{tenantId}/sales/{saleId}/payments` | GET / POST | Owner; geçmiş ve kalan borç / tahsilat; POST CSRF ve Idempotency-Key ister |
-| `/api/v1/tenants/{tenantId}/sales/{saleId}/payments/{id}` | GET | Owner; tek tahsilat |
-| `/api/v1/tenants/{tenantId}/sales/{saleId}/returns` | GET / POST | Owner; iade geçmişi / iade; POST CSRF ve Idempotency-Key ister |
-| `/api/v1/tenants/{tenantId}/sales/{saleId}/returns/{id}` | GET | Owner; tek iade |
-| `/api/v1/tenants/{tenantId}/sales/{saleId}/refunds` | GET / POST | Owner; geri ödeme geçmişi / geri ödeme; POST CSRF ve Idempotency-Key ister |
-| `/api/v1/tenants/{tenantId}/sales/{saleId}/refunds/{id}` | GET | Owner; tek geri ödeme |
+| `/api/v1/tenants/{tenantId}/sales` | GET / POST | Owner veya izinli Cashier; POST ayrıca Idempotency-Key ister |
+| `/api/v1/tenants/{tenantId}/sales/{id}` | GET | Owner veya kendi satışında Cashier; maliyet içermez |
+| `/api/v1/tenants/{tenantId}/sales/customer-balances` | GET | Owner; satış ve müşteri devrinden kalan bakiye |
+| `/api/v1/tenants/{tenantId}/sales/{saleId}/payments` | GET / POST | Owner veya kendi satışında Cashier; yazma için tahsilat izni; POST CSRF ve Idempotency-Key ister |
+| `/api/v1/tenants/{tenantId}/sales/{saleId}/payments/{id}` | GET | Owner veya kendi satışında Cashier; tek tahsilat |
+| `/api/v1/tenants/{tenantId}/sales/{saleId}/returns` | GET / POST | Owner veya kendi satışında Cashier; yazma için ürün iadesi izni; POST CSRF ve Idempotency-Key ister |
+| `/api/v1/tenants/{tenantId}/sales/{saleId}/returns/{id}` | GET | Owner veya kendi satışında Cashier; tek iade |
+| `/api/v1/tenants/{tenantId}/sales/{saleId}/refunds` | GET / POST | Owner veya kendi satışında Cashier; yazma için para iadesi izni; POST CSRF ve Idempotency-Key ister |
+| `/api/v1/tenants/{tenantId}/sales/{saleId}/refunds/{id}` | GET | Owner veya kendi satışında Cashier; tek geri ödeme |
 | `/api/v1/tenants/{tenantId}/parties/{id}/statement` | GET | Owner; tarih filtreli ve sayfalı cari ekstre |
 | `/api/v1/sales/calculations/line` | POST | Giriş + CSRF; yalnızca hesaplar, kayıt oluşturmaz |
 
@@ -104,4 +104,10 @@ Tedarikçi ödeme uçları: `GET/POST /api/v1/tenants/{tenantId}/goods-receipts/
 
 Stok sayımı: `GET .../products/{productId}/stock-counts/state`, `GET .../stock-counts/{id}` ve `POST .../stock-counts` yalnızca Owner içindir. POST CSRF ve Idempotency-Key gerektirir. Kullanıcı kimliği/adı sunucudaki oturum ve profilden alınır; istemciden kabul edilmez. Çalışan güncel stok miktarını okumaya devam edebilir.
 
-`GET /api/v1/tenants/{tenantId}/products/stock-alerts` aktif Owner/Employee üyeliklerine açıktır; yalnız stok/ürün bilgisi içerir. `PUT .../products/{id}/stock-threshold` Owner ve CSRF gerektirir; gövdedeki güncel `version` ile eski ekranın ayarı ezmesi önlenir.
+`GET /api/v1/tenants/{tenantId}/products/stock-alerts` tüm aktif üyeliklere açıktır; yalnız stok/ürün bilgisi içerir. `PUT .../products/{id}/stock-threshold` Owner ve CSRF gerektirir; gövdedeki güncel `version` ile eski ekranın ayarı ezmesi önlenir.
+
+## Kasiyer rolü
+
+`Employee` varsayılan salt okunur roldür. İşletme sahibi Ekip ekranından `Cashier` rolü verebilir. Satış, tahsilat, iade ve iskonto/fiyat sınırları ile güncel API erişim matrisi [kasiyer rehberindedir](kasiyer-yetkileri.md). Kasiyer yalnız kendi satışlarını ve onların ödeme/iade geçmişini okur; POST işlemleri ayrıca ilgili izni gerektirir. Raporlar, mal girişleri, toplam cari borçlar, hesap bakiyeleri ve üyelik yönetimi Owner yetkili kalır.
+
+Cari devir uçları: `GET/POST /api/v1/tenants/{tenantId}/parties/{partyId}/opening-balances` yalnız Owner üyeliğine açıktır. POST, CSRF ve Idempotency-Key gerektirir. Kullanım ve düzeltme kuralları: [cari devir bakiyesi](cari-devir-bakiyesi.md).

@@ -77,3 +77,5 @@ Testler: CSV ayrıştırma/UTF-8/satır hataları, 500 kayıt, onay öncesi kay�
 Telefon ve e-posta isteğe bağlıdır. Eski dört sütunlu cari dosyaları da kabul edilir. [İletişim doğrulaması](cari-iletisim.md#csv).
 
 Ürün şablonundaki `Kategori` ve `Marka` isteğe bağlı, en fazla 100 karakterdir. `Aktif`, `Evet` veya `Hayir` olmalıdır; arşiv durumu dışa aktarma/yeniden aktarmada korunur. Önceki dokuz sütunlu ürün dosyaları da kabul edilir; kategori/marka boş ve kart aktif olur. Arşivdeki kartlar dışa aktarmaya dahildir. [Kart düzenleme ve fiyat geçmişi](urun-karti-fiyat-yonetimi.md).
+
+Otomatik **Genel Müşteri** sistem kartı cari CSV dışa aktarımına dahil edilmez; başka işletmede ilk başarılı genel peşin satışla oluşur. Normal cari dosyalarının biçimi değişmemiştir. [Peşin satış akışı](pesin-satis.md).

@@ -1,6 +1,6 @@
 # İşlek — geliştirme sırası, rekabet araştırması ve farklılaşma önerisi
 
-Tarih: **24 Ekim 2026**. Durum: **araştırma ve öneri**; araştırma sonrasında ilk paket [ürün kartı/fiyat yönetimi](urun-karti-fiyat-yonetimi.md) tamamlandı. Diğer iş paketleri öneri durumundadır. Bölüm 3 araştırma anındaki durumu anlatır.
+Tarih: **24 Ekim 2026**. Durum: **araştırma ve öneri**; araştırma sonrasında ilk paket [ürün kartı/fiyat yönetimi](urun-karti-fiyat-yonetimi.md) tamamlandı. İkinci paket [Genel Müşteri ve atomik peşin satış](pesin-satis.md) da tamamlandı. Diğer iş paketleri öneri durumundadır. Bölüm 3 araştırma anındaki durumu anlatır.
 
 ## 1. Karar özeti
 
@@ -36,7 +36,7 @@ Kod kontrolünün önemli ayrıntıları:
 
 - `Product.SetSellingPrice` mevcut, fakat `ProductsController` fiyatı mevcut kart üzerinde değiştiren genel endpoint sunmuyor; barkod ve kritik stok düzenlemesi ayrı ayrı hazır.
 - `SaleService.PostAsync` ve `SalePaymentService.PostAsync` ayrı işlem/transaction'lar. Satış ekranındaki tutar önce borç oluşturuyor, tahsilat sonra yapılıyor.
-- `SalesController` owner yetkili. `Employee` üyeliği bugün kasiyer olarak satış yapamıyor; yalnız yeni menü göstermek yeterli olmaz.
+- `Employee` üyeliği salt okunur kalır. 26 Ekim güncellemesiyle ayrı `Cashier` rolü ve sunucuda uygulanan satış izinleri tamamlandı; kendi satışlarına erişir, finansal raporlara erişmez.
 - `SaleLineInput` iskonto alanı içermiyor. Satır fiyatını elle düşürmek, gerekçeli/raporlanabilir iskonto modeliyle aynı şey değildir.
 - `SalePayment` tek satışa bağlı; müşteri tarafından getirilen tek ödemenin farklı açık satışlara ve devir borcuna dağıtımı mevcut değil.
 - Stok durumu toplam hareket miktarından okunuyor; kullanılabilir stok ile arızalı stok ayrı izlenmiyor.
@@ -145,11 +145,11 @@ Takvim değil bağımlılık sırası verilmiştir; efor, kullanıcı sayısı v
 | Sıra | İş paketi | Çıkış/kabul ölçütü |
 | --- | --- | --- |
 | 1 (tamamlandı) | Ürün düzenleme + kategori/marka + fiyat geçmişi + arşiv | Mevcut kart fiyatı güncellenir; çakışma reddedilir; eski satış/iade değişmez |
-| 2 | Genel müşteri + satış anında tahsilat | Peşin satış tek ekranda biter; stok/cari/hesap kayıtları tek transaction; genel müşteride açık borç yok |
-| 3 | İskonto + karma ödeme + taslak/bekletme | Nakit/kart toplamı doğru; iade indirimi doğru geri alır; yenilemede taslak korunur |
-| 4 | Kasiyer izinleri + gün sonu kasa mutabakatı | Satış yapabilir, maliyeti göremez; sayım farkı gerekçelidir; rapor yapan kullanıcıya göre ayrılır |
-| 5 | Cari devir + toplu tahsilat/dağıtım | Eski borç sahte ciro üretmez; tek ödeme açık kalemlere atomik dağılır; devir kalemi de tahsil edilebilir |
-| 6 | Son fiyat + tekrar sepet + fiyat kontrolü | Geçmiş fiyat bulunur; güncel maliyet önerisi önizlenir; kullanıcı onayı ve değişiklik geçmişi var |
+| 2 (tamamlandı) | Genel müşteri + satış anında tahsilat | Peşin satış tek ekranda biter; stok/cari/hesap kayıtları tek transaction; genel müşteride açık borç yok |
+| 3 (tamamlandı) | İskonto + karma ödeme + taslak/bekletme | Nakit/kart toplamı doğru; iade indirimi doğru geri alır; yenilemede taslak korunur |
+| 4 (tamamlandı) | Kasiyer izinleri + gün sonu kasa mutabakatı | Satış yapabilir, maliyeti göremez; sayım farkı gerekçelidir; rapor yapan kullanıcıya göre ayrılır |
+| 5 (tamamlandı) | Cari devir + toplu tahsilat/dağıtım | Eski borç sahte ciro üretmez; tek ödeme açık kalemlere atomik dağılır; devir kalemi de tahsil edilebilir |
+| 6 (son fiyat/tekrar sepet tamamlandı) | Son fiyat + tekrar sepet + fiyat kontrolü | Geçmiş fiyat bulunur; güncel maliyet önerisi önizlenir; kullanıcı onayı ve değişiklik geçmişi var |
 | 7 | Yaşlandırma + ödeme sözü + müşteri çalışma listesi | Satış bazlı ve müşteri bazlı toplam mutabık; söz kaydı ayrı; WhatsApp eylemi gönderim sayılmaz |
 | 8 | Set/uyumluluk + karantina | Hedef sektör doğrularsa alınır; bileşen stok/iade tutarları ve arızalı miktar doğru |
 | 9 | Stok önerileri + kontrollü otomasyon | Yeterli veriyle açıklanabilir öneriler; işlem onayı ve tekrar önleme |
@@ -184,3 +184,21 @@ Başlangıç hedefleri, başarı iddiası değil ölçüm önerisidir: ilk kurul
 **Ürün kartı düzenleme ve fiyat yönetimi** ile başlayalım: mevcut ürünün adını/fiyatını güncelleme, kategori/marka temelini kurma, fiyat değişikliği geçmişi ve kullanımdaki kartı arşivleme. Ardından aynı temel üzerinde **genel müşteriyle peşin hızlı satış** geliştirilsin.
 
 Bu turda uygulama iş kuralları değiştirilmedi, sunucu/tünel başlatılmadı ve müşteri verisi işlenmedi. Çıktı bu araştırma raporu ve başlangıç yol haritasındaki güncellemedir.
+
+Uygulama güncellemesi: ilk iki paket tamamlandı. Ürün kartı yönetimi ve Genel Müşteri ile atomik peşin satış kullanılabilir. Sıradaki satış paketi iskonto, karma ödeme ve taslaktır; bu araştırmanın ilk öneri metni yukarıda tarihsel bağlamıyla korunmuştur.
+
+[Satır iskontosu](satir-iskontosu.md) üçüncü paketin ilk adımı olarak tamamlandı. Yüzde/tutar, gerekçe, indirimli KDV/tahsilat, kısmi iade ve rapor desteği hazır; karma ödeme ve taslak/bekletme bekliyor.
+
+[Karma ödeme](karma-odeme.md) tamamlandı: nakit/kart/banka satırlarının tam tutarla ve tek işlemde kaydı. Üçüncü pakette kalan adım sepet taslağı/bekletmedir.
+
+26 Ekim 2026 güncellemesi: [sepet taslağı ve bekletme](sepet-taslagi.md) tarayıcıda kullanıcı/işletme kapsamında tamamlandı. Üçüncü paket hazır; sıradaki paket kasiyer izinleri ve gün sonu kasa mutabakatıdır. Cihazlar arası taslak eşitleme ayrıca değerlendirilir.
+
+26 Ekim 2026: [Kasiyer yetkileri](kasiyer-yetkileri.md) tamamlandı. Tahsilat/veresiye/ürün iadesi/para iadesi/fiyat değiştirme ve iskonto sınırı sunucuda uygulanır; kasiyer kendi satışlarını görür, maliyet ve hesap bakiyelerini göremez. Yetkiler gerekçeli ve sürümlü geçmişe yazılır. Dördüncü paketin kalan adımı gün sonu kasa sayımı ve mutabakatıdır.
+
+26 Ekim 2026: [Gün sonu kasa sayımı ve mutabakatı](gun-sonu-kasa-sayimi.md) tamamlandı. Nakit kasa/tarih bazında beklenen ve fiziksel sayım, gerekçeli fark, yeniden sayım geçmişi, kullanıcı bazında nakit hareket özeti ve sonradan hareket eklenmesine karşı güncellik kontrolü hazır. Sayım otomatik gelir/gider oluşturmaz ve işlem girişini kilitlemez. Sonraki paket cari devir bakiyesi, ardından tek tahsilatın açık kalemlere atomik dağıtımıdır.
+
+26 Ekim 2026: [Cari devir bakiyesi](cari-devir-bakiyesi.md) tamamlandı. Müşteri/tedarikçi devri ve ters yönlü bakiyeler ayrı taşınır; düzeltme geçmişi ve fark hareketi ekstreye yansır. Ciro, KDV, stok ve kasa etkilenmez. Beşinci pakette sıradaki adım tek tahsilatın açık satış/devir kalemlerine dağıtımıdır.
+
+26 Ekim 2026: [Toplu tahsilat](toplu-tahsilat.md) tamamlandı. Bir müşterinin açık satış ve devir kalemlerine tek tutar atomik dağıtılır; hesap ve cari hareketi bir kez yazılır. Satış payları ödeme/iade/özet akışlarıyla uyumludur; devir düzeltmesi tahsil edilmiş tutarın altına inemez. Beşinci paket tamam; sıradaki adım müşteriye son satış fiyatı ve geçmiş satıştan yeni sepet oluşturmadır.
+
+26 Ekim 2026: [Müşteriye son fiyat ve tekrar sepet](son-fiyat-ve-tekrar-sepet.md) tamamlandı. Son tutulan satış satırı tarih/KDV/iskonto bilgisiyle gösterilir; fiyat uygulama yetkiye bağlıdır. Tekrar sepeti yeni UUID, güncel kart/fiyat/stok ve temiz ödeme/vade/iskonto bilgileriyle açılır; önceki taslak korunur. Kasiyer yalnız kendi geçmişine erişir. Altıncı pakette kalan adım güncel alış maliyeti ve hedef marja göre fiyat kontrolü/önerisidir.

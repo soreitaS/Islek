@@ -57,3 +57,9 @@ python3 scripts/dev-db.py check-model
 Gerçek PostgreSQL testleri kısmi/tam ödeme, aynı istek, farklı içerik, fazla ödeme, eşzamanlı tahsilatlar, hassasiyet/tarih, stok sabitliği, outbox hatasında rollback, tenant RLS ve Owner/CSRF sınırlarını kapsar. Chrome testi 240 → 100 ödeme → 140 kalan → tam kapatma; yanıt kaybı/yenileme/güvenli tekrar ve telefon düzenini doğrular.
 
 Yeni kayıtlarda `accountId` zorunludur. Ödeme yöntemine uygun kasa/banka/POS hesabı seçilir; hesap hareketi ve cari belge aynı işlemde kaydedilir. [Hesap bağlantısı ve geçiş kuralları](kasa-banka.md).
+
+Yetki güncellemesi: Owner yanında, ilgili izni verilmiş Cashier kendi satışında bu işlemi yapabilir. Employee salt okunur kalır. Ayrıntılar: [Kasiyer yetkileri](kasiyer-yetkileri.md).
+
+## Toplu tahsilat
+
+[Toplu tahsilat](toplu-tahsilat.md), bir ödemeyi müşteri satışlarına ve devir kalemine dağıtır. Cari ekstre ve hesapta toplam bir kez görünür; satış tahsilat geçmişinde yalnız o satışa ayrılan pay yer alır.
