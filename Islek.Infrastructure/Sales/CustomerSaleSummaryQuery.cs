@@ -8,7 +8,7 @@ namespace Islek.Infrastructure.Sales;
 
 // This contract is customer-facing. Never pass entities, costs, account details or internal notes to it.
 public sealed record CustomerSaleLine(int Position, string Sku, string Name, string Unit, decimal Quantity,
-    decimal UnitPrice, decimal TaxRate, PriceMode PriceMode, decimal NetAmount, decimal TaxAmount, decimal TotalAmount, decimal ReturnedQuantity);
+    decimal UnitPrice, decimal TaxRate, PriceMode PriceMode, decimal NetAmount, decimal TaxAmount, decimal TotalAmount, decimal ReturnedQuantity, DiscountKind DiscountKind = DiscountKind.None, decimal DiscountValue = 0, decimal DiscountAmount = 0);
 public sealed record CustomerSaleMoney(string Number, DateOnly OperationDate, PaymentMethod Method, decimal Amount);
 public sealed record CustomerSaleReturnLine(string Sku, string Name, string Unit, decimal Quantity, decimal TotalAmount);
 public sealed record CustomerSaleReturn(string Number, DateOnly OperationDate, decimal TotalAmount, List<CustomerSaleReturnLine> Lines);
@@ -37,7 +37,7 @@ public sealed class CustomerSaleSummaryQuery(IslekDbContext db)
         var lines = await db.SaleLines.AsNoTracking().Where(x => x.SaleId == saleId).OrderBy(x => x.Position)
             .Select(x => new CustomerSaleLine(x.Position, x.Sku, x.Name, x.Unit, x.Quantity, x.UnitPrice, x.TaxRate,
                 x.PriceMode, x.NetAmount, x.TaxAmount, x.TotalAmount,
-                db.SaleReturnLines.Where(r => r.SaleLineId == x.Id).Sum(r => (decimal?)r.Quantity) ?? 0)).ToListAsync(ct);
+                db.SaleReturnLines.Where(r => r.SaleLineId == x.Id).Sum(r => (decimal?)r.Quantity) ?? 0, x.DiscountKind, x.DiscountValue, x.DiscountAmount)).ToListAsync(ct);
         var payments = await db.SalePayments.AsNoTracking().Where(x => x.SaleId == saleId)
             .OrderBy(x => x.OperationDate).ThenBy(x => x.CreatedAtUtc).ThenBy(x => x.Id)
             .Select(x => new CustomerSaleMoney(x.Number, x.OperationDate, x.Method, x.Amount)).ToListAsync(ct);

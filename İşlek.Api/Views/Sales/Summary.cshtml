@@ -72,7 +72,12 @@
                             </td>
                             <td class="numeric">@Price(line.UnitPrice)<small>@(line.PriceMode == PriceMode.TaxInclusive ? "KDV dahil" : "KDV hariç")</small></td>
                             <td class="numeric">%@Quantity(line.TaxRate)<small>@Money(line.TaxAmount)</small></td>
-                            <td class="numeric">@Money(line.TotalAmount)</td>
+                            <td class="numeric">@Money(line.TotalAmount)
+                                @if (line.DiscountKind != DiscountKind.None) {
+                                    <small>İskonto: @(line.DiscountKind == DiscountKind.Percentage ? "%" + Quantity(line.DiscountValue) : Money(line.DiscountValue))</small>
+                                    <small>@Money(line.DiscountAmount) (@(line.PriceMode == PriceMode.TaxInclusive ? "KDV dahil" : "KDV hariç") satırdan)</small>
+                                }
+                            </td>
                         </tr>
                     }
                     </tbody>

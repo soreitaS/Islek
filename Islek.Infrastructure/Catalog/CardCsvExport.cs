@@ -40,7 +40,7 @@ public static class CardCsvExport
                     }
                 }
                 else {
-                    var query = db.Parties.AsNoTracking().OrderBy(x => x.Code).ThenBy(x => x.Id)
+                    var query = db.Parties.AsNoTracking().Where(x => !x.IsGeneralCustomer).OrderBy(x => x.Code).ThenBy(x => x.Id)
                         .Select(x => new { x.Code, x.Name, x.IsCustomer, x.IsSupplier, x.Phone, x.Email });
                     await foreach (var p in query.AsAsyncEnumerable().WithCancellation(ct))
                         await writer.WriteLineAsync(string.Join(';', Cell(p.Code), Cell(p.Name), Cell(p.IsCustomer ? "Evet" : "Hayir"), Cell(p.IsSupplier ? "Evet" : "Hayir"), Cell(p.Phone ?? ""), Cell(p.Email ?? "")).AsMemory(), ct);

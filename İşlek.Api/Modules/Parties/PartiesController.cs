@@ -14,7 +14,7 @@ public sealed record CreatePartyRequest(
     [Required, StringLength(64)] string Code,
     [Required, StringLength(200)] string Name,
     bool IsCustomer, bool IsSupplier, [StringLength(64)] string? Phone = null, [StringLength(254)] string? Email = null);
-public sealed record PartyResponse(Guid Id, string Code, string Name, bool IsCustomer, bool IsSupplier, uint Version, string? Phone = null, string? Email = null);
+public sealed record PartyResponse(Guid Id, string Code, string Name, bool IsCustomer, bool IsSupplier, uint Version, string? Phone = null, string? Email = null, bool IsGeneralCustomer = false);
 
 public sealed record PartyContactRequest([property: JsonRequired] [StringLength(64)] string? Phone,
     [property: JsonRequired] [StringLength(254)] string? Email, [Required] uint? Version);
@@ -29,7 +29,7 @@ public sealed class PartiesController(IslekDbContext db, VerifiedTenantContext t
     public async Task<ActionResult<List<PartyResponse>>> List(
         [FromQuery, Range(1, 100)] int limit = 50, [FromQuery, Range(0, int.MaxValue)] int offset = 0, CancellationToken cancellationToken = default) =>
         Ok(await db.Parties.AsNoTracking().OrderBy(x => x.Code).ThenBy(x => x.Id).Skip(offset).Take(limit)
-            .Select(x => new PartyResponse(x.Id, x.Code, x.Name, x.IsCustomer, x.IsSupplier, x.Version, x.Phone, x.Email))
+            .Select(x => new PartyResponse(x.Id, x.Code, x.Name, x.IsCustomer, x.IsSupplier, x.Version, x.Phone, x.Email, x.IsGeneralCustomer))
             .ToListAsync(cancellationToken));
 
     [HttpGet("{id:guid}")]
@@ -87,5 +87,5 @@ public sealed class PartiesController(IslekDbContext db, VerifiedTenantContext t
     private ObjectResult Changed() => Problem(statusCode: 409, title: "Cari başka bir oturumda değişti. Güncel iletişim bilgisini kontrol edip tekrar kaydedin.",
         extensions: new Dictionary<string, object?> { ["code"] = "party_changed" });
 
-    private static PartyResponse ToResponse(Party party) => new(party.Id, party.Code, party.Name, party.IsCustomer, party.IsSupplier, party.Version, party.Phone, party.Email);
+    private static PartyResponse ToResponse(Party party) => new(party.Id, party.Code, party.Name, party.IsCustomer, party.IsSupplier, party.Version, party.Phone, party.Email, party.IsGeneralCustomer);
 }

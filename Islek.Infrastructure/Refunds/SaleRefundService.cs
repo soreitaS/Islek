@@ -29,6 +29,8 @@ public sealed class SaleRefundService(IslekDbContext db)
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await InventoryPostingLock.AcquireAsync(db, tenant, ct);
+        var access = await SalesAuthorization.RequireAsync(db, userId, SalesOperation.Refund, ct);
+        await SalesAuthorization.OwnSaleAsync(db, access, saleId, ct);
         var existing = await db.SaleRefunds.AsNoTracking().SingleOrDefaultAsync(x => x.Id == key, ct);
         if (existing is not null)
         {

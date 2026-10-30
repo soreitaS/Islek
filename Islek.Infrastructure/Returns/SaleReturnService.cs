@@ -1,3 +1,4 @@
+using Islek.Infrastructure.Sales;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -29,6 +30,8 @@ public sealed class SaleReturnService(IslekDbContext db)
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await InventoryPostingLock.AcquireAsync(db, tenant, ct);
+        var access = await SalesAuthorization.RequireAsync(db, userId, SalesOperation.Return, ct);
+        await SalesAuthorization.OwnSaleAsync(db, access, saleId, ct);
         var existing = await db.SaleReturns.AsNoTracking().Include(x => x.Lines).SingleOrDefaultAsync(x => x.Id == key, ct);
         if (existing is not null)
         {
@@ -38,7 +41,7 @@ public sealed class SaleReturnService(IslekDbContext db)
         var sale = await db.Sales.AsNoTracking().Include(x => x.Lines).SingleOrDefaultAsync(x => x.Id == saleId, ct)
             ?? throw new ReturnSaleNotFoundException();
         var previous = await db.SaleReturnLines.Where(x => x.SaleId == saleId).GroupBy(x => x.SaleLineId)
-            .Select(g => new { Id = g.Key, Quantity = g.Sum(x => x.Quantity), Net = g.Sum(x => x.NetAmount), Tax = g.Sum(x => x.TaxAmount), Cost = g.Sum(x => x.NetCost) })
+            .Select(g => new { Id = g.Key, Quantity = g.Sum(x => x.Quantity), Net = g.Sum(x => x.NetAmount), Tax = g.Sum(x => x.TaxAmount), Cost = g.Sum(x => x.NetCost), Discount = g.Sum(x => x.DiscountAmount), DiscountNet = g.Sum(x => x.DiscountNetAmount) })
             .ToDictionaryAsync(x => x.Id, ct);
         var sequence = checked((await db.SaleReturns.Where(x => x.Year == input.OperationDate.Year).MaxAsync(x => (int?)x.Sequence, ct) ?? 0) + 1);
         var document = new SaleReturn(key, tenant, userId, sale, input.OperationDate, sequence, input.Reason, hash);
@@ -48,7 +51,7 @@ public sealed class SaleReturnService(IslekDbContext db)
                 ?? throw new ArgumentException("İade satırı bu satışa ait olmalıdır.");
             var p = previous.GetValueOrDefault(original.Id);
             if (requested.Quantity > original.Quantity - (p?.Quantity ?? 0)) throw new ReturnExceedsQuantityException();
-            var line = document.AddLine(original, requested.Quantity, new(p?.Quantity ?? 0, p?.Net ?? 0, p?.Tax ?? 0, p?.Cost ?? 0));
+            var line = document.AddLine(original, requested.Quantity, new(p?.Quantity ?? 0, p?.Net ?? 0, p?.Tax ?? 0, p?.Cost ?? 0, p?.Discount ?? 0, p?.DiscountNet ?? 0));
             if (line.Kind == ProductKind.Stock) db.StockMovements.Add(new StockMovement(line));
         }
         db.SaleReturns.Add(document); db.PartyMovements.Add(new PartyMovement(document)); db.ReturnOutbox.Add(new ReturnOutboxEvent(document));

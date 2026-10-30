@@ -41,6 +41,7 @@ public sealed class SaleDueDateService(IslekDbContext db)
             await tx.CommitAsync(ct); return (existing, true);
         }
         var sale = await db.Sales.AsNoTracking().SingleOrDefaultAsync(x => x.Id == saleId, ct) ?? throw new KeyNotFoundException();
+        if (sale.PaidAtCheckout) throw new ArgumentException("Peşin satışın vadesi değiştirilemez.");
         var latest = await db.SaleDueDateChanges.AsNoTracking().Where(x => x.SaleId == saleId).OrderByDescending(x => x.Revision).FirstOrDefaultAsync(ct);
         if ((latest?.Revision ?? 0) != input.ExpectedRevision) throw new SaleDueDateStaleException();
         var name = await db.Users.Where(x => x.Id == userId).Select(x => x.DisplayName).SingleAsync(ct);

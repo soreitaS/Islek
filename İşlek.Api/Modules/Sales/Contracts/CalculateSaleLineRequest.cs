@@ -20,4 +20,7 @@ public sealed record CalculateSaleLineRequest
     [Required]
     [EnumDataType(typeof(PriceMode))]
     public PriceMode? PriceMode { get; init; }
+    [EnumDataType(typeof(DiscountKind))]
+    public DiscountKind DiscountKind { get; init; } = DiscountKind.None;
+    public decimal DiscountValue { get; init; }
 }

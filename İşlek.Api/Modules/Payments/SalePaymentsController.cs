@@ -15,19 +15,19 @@ namespace Islek.Api.Modules.Payments;
 public sealed record SalePaymentRequest([Required] decimal? Amount, [Required, EnumDataType(typeof(PaymentMethod))] PaymentMethod? Method,
     [Required] DateOnly? OperationDate, [StringLength(200)] string? Reference = null, Guid? AccountId = null);
 public sealed record SalePaymentResponse(Guid Id, string Number, Guid SaleId, string SaleNumber, Guid CustomerId, string CustomerName,
-    decimal Amount, PaymentMethod Method, DateOnly OperationDate, string? Reference, Guid CreatedByUserId, DateTimeOffset CreatedAtUtc, Guid? AccountId, string? AccountCode, string? AccountName);
+    decimal Amount, PaymentMethod Method, DateOnly OperationDate, string? Reference, Guid CreatedByUserId, DateTimeOffset CreatedAtUtc, Guid? AccountId, string? AccountCode, string? AccountName, Guid? CollectionId = null);
 
 [ApiController]
-[Authorize(Policy = "TenantOwner")]
+[Authorize(Policy = "SalesAccess")]
 [TenantAccess]
 [Route("api/v1/tenants/{tenantId:guid}/sales/{saleId:guid}/payments")]
-public sealed class SalePaymentsController(IslekDbContext db, IUserContext user) : ControllerBase
+public sealed class SalePaymentsController(IslekDbContext db, IUserContext user, VerifiedTenantContext tenant) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> List(Guid saleId, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
-        var sale = await db.Sales.AsNoTracking().SingleOrDefaultAsync(x => x.Id == saleId, ct);
+        var sale = await SalesVisibility.Query(db, tenant, user).SingleOrDefaultAsync(x => x.Id == saleId, ct);
         if (sale is null) return NotFound();
         var payments = await db.SalePayments.AsNoTracking().Where(x => x.SaleId == saleId)
             .OrderByDescending(x => x.OperationDate).ThenByDescending(x => x.CreatedAtUtc).ToListAsync(ct);
@@ -38,10 +38,12 @@ public sealed class SalePaymentsController(IslekDbContext db, IUserContext user)
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid saleId, Guid id, CancellationToken ct)
     {
+        if (!await SalesVisibility.Query(db, tenant, user).AnyAsync(x => x.Id == saleId, ct)) return NotFound();
         var payment = await db.SalePayments.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.SaleId == saleId, ct);
         return payment is null ? NotFound() : Ok(ToResponse(payment));
     }
     [HttpPost]
+    [Authorize(Policy = "SalesCollect")]
     public async Task<IActionResult> Post(Guid saleId, SalePaymentRequest request, CancellationToken ct)
     {
         if (!Guid.TryParseExact(Request.Headers["Idempotency-Key"].ToString(), "D", out var key) || key == Guid.Empty)
@@ -61,5 +63,5 @@ public sealed class SalePaymentsController(IslekDbContext db, IUserContext user)
     }
     public static SalePaymentResponse ToResponse(SalePayment payment) => new(payment.Id, payment.Number, payment.SaleId,
         payment.SaleNumber, payment.CustomerId, payment.CustomerName, payment.Amount, payment.Method, payment.OperationDate,
-        payment.Reference, payment.CreatedByUserId, payment.CreatedAtUtc, payment.AccountId, payment.AccountCode, payment.AccountName);
+        payment.Reference, payment.CreatedByUserId, payment.CreatedAtUtc, payment.AccountId, payment.AccountCode, payment.AccountName, payment.CollectionId);
 }

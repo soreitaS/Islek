@@ -12,7 +12,10 @@ public sealed class SaleCalculationsController : ControllerBase
     [HttpPost("line")]
     [ProducesResponseType<SaleLineAmounts>(StatusCodes.Status200OK)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
-    public ActionResult<SaleLineAmounts> CalculateLine(CalculateSaleLineRequest request) =>
-        Ok(SaleCalculator.CalculateLine(
-            request.Quantity!.Value, request.UnitPrice!.Value, request.TaxRate!.Value, request.PriceMode!.Value));
+    public ActionResult<SaleLineAmounts> CalculateLine(CalculateSaleLineRequest request)
+    {
+        try { return Ok(SaleCalculator.CalculateLine(request.Quantity!.Value, request.UnitPrice!.Value,
+            request.TaxRate!.Value, request.PriceMode!.Value, request.DiscountKind, request.DiscountValue)); }
+        catch (ArgumentException ex) { return Problem(statusCode: 400, title: ex.Message); }
+    }
 }

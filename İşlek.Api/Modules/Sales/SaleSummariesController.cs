@@ -10,14 +10,15 @@ using Microsoft.EntityFrameworkCore;
 namespace Islek.Api.Modules.Sales;
 
 [ApiController]
-[Authorize(Policy = "TenantOwner")]
+[Authorize(Policy = "SalesAccess")]
 [TenantAccess]
 [Route("api/v1/tenants/{tenantId:guid}/sales/{saleId:guid}/summary")]
-public sealed class SaleSummariesController(IslekDbContext db, SaleSummaryFiles files) : Controller
+public sealed class SaleSummariesController(IslekDbContext db, SaleSummaryFiles files, VerifiedTenantContext tenant, Islek.Domain.Tenancy.IUserContext user) : Controller
 {
     [HttpGet]
     public async Task<IActionResult> Get(Guid saleId, CancellationToken ct)
     {
+        if (!await SalesVisibility.Query(db, tenant, user).AnyAsync(x => x.Id == saleId, ct)) return NotFound();
         var summary = await new CustomerSaleSummaryQuery(db).ReadAsync(saleId, ct);
         return summary is null ? NotFound() : Ok(summary);
     }
@@ -25,6 +26,7 @@ public sealed class SaleSummariesController(IslekDbContext db, SaleSummaryFiles 
     [HttpGet("print")]
     public async Task<IActionResult> Print(Guid saleId, CancellationToken ct)
     {
+        if (!await SalesVisibility.Query(db, tenant, user).AnyAsync(x => x.Id == saleId, ct)) return NotFound();
         var summary = await new CustomerSaleSummaryQuery(db).ReadAsync(saleId, ct);
         if (summary is null) return NotFound();
         Response.Headers["X-Robots-Tag"] = "noindex, noarchive";
@@ -38,6 +40,7 @@ public sealed class SaleSummariesController(IslekDbContext db, SaleSummaryFiles 
     public async Task<IActionResult> FileExport(Guid saleId, string format, CancellationToken ct)
     {
         if (format is not ("png" or "pdf")) return BadRequest();
+        if (!await SalesVisibility.Query(db, tenant, user).AnyAsync(x => x.Id == saleId, ct)) return NotFound();
         var summary = await new CustomerSaleSummaryQuery(db).ReadAsync(saleId, ct);
         if (summary is null) return NotFound();
         try {

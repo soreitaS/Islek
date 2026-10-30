@@ -65,7 +65,7 @@ public sealed class ProductsController(IslekDbContext db, VerifiedTenantContext 
         Ok(await new StockAlertsQuery(db).ReadAsync(filter, offset, limit, ct));
 
     [HttpGet("by-barcode")]
-    [Authorize(Policy = "TenantOwner")]
+    [Authorize(Policy = "SalesAccess")]
     public async Task<ActionResult<ProductResponse>> ByBarcode([FromQuery, Required, StringLength(128)] string barcode, CancellationToken ct)
     {
         barcode = barcode.Trim();

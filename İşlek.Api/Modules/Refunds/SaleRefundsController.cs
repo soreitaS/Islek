@@ -19,16 +19,16 @@ public sealed record SaleRefundResponse(Guid Id, string Number, Guid SaleId, str
     decimal Amount, PaymentMethod Method, DateOnly OperationDate, string? Reference, Guid CreatedByUserId, DateTimeOffset CreatedAtUtc, Guid? AccountId, string? AccountCode, string? AccountName);
 
 [ApiController]
-[Authorize(Policy = "TenantOwner")]
+[Authorize(Policy = "SalesAccess")]
 [TenantAccess]
 [Route("api/v1/tenants/{tenantId:guid}/sales/{saleId:guid}/refunds")]
-public sealed class SaleRefundsController(IslekDbContext db, IUserContext user) : ControllerBase
+public sealed class SaleRefundsController(IslekDbContext db, IUserContext user, VerifiedTenantContext tenant) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> List(Guid saleId, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
-        var sale = await db.Sales.AsNoTracking().SingleOrDefaultAsync(x => x.Id == saleId, ct);
+        var sale = await SalesVisibility.Query(db, tenant, user).SingleOrDefaultAsync(x => x.Id == saleId, ct);
         if (sale is null) return NotFound();
         var refunds = await db.SaleRefunds.AsNoTracking().Where(x => x.SaleId == saleId)
             .OrderByDescending(x => x.OperationDate).ThenByDescending(x => x.CreatedAtUtc).ToListAsync(ct);
@@ -40,10 +40,12 @@ public sealed class SaleRefundsController(IslekDbContext db, IUserContext user) 
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid saleId, Guid id, CancellationToken ct)
     {
+        if (!await SalesVisibility.Query(db, tenant, user).AnyAsync(x => x.Id == saleId, ct)) return NotFound();
         var refund = await db.SaleRefunds.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.SaleId == saleId, ct);
         return refund is null ? NotFound() : Ok(ToResponse(refund));
     }
     [HttpPost]
+    [Authorize(Policy = "SalesRefund")]
     public async Task<IActionResult> Post(Guid saleId, SaleRefundRequest request, CancellationToken ct)
     {
         if (!Guid.TryParseExact(Request.Headers["Idempotency-Key"].ToString(), "D", out var key) || key == Guid.Empty)
