@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Islek.Infrastructure.Parties;
 
-public enum StatementEntryType { Sale, Payment, GoodsReceipt, SaleReturn, SaleRefund, SupplierPayment, PurchaseReturn, SupplierRefund }
+public enum StatementEntryType { Sale, Payment, GoodsReceipt, SaleReturn, SaleRefund, SupplierPayment, PurchaseReturn, SupplierRefund, OpeningBalance, CustomerCollection }
 public sealed record StatementEntry(Guid MovementId, Guid DocumentId, string DocumentNumber, StatementEntryType Type,
     DateOnly OperationDate, DateTimeOffset RecordedAtUtc, string? Reference, string? RelatedSaleNumber,
     string? RelatedReceiptNumber, PaymentMethod? PaymentMethod, decimal Amount, decimal Debit, decimal Credit, decimal Balance);
@@ -62,7 +62,17 @@ public sealed class PartyStatementQuery(IslekDbContext db)
             select new SourceRow { MovementId = m.Id, DocumentId = r.Id, DocumentNumber = r.Number, Type = StatementEntryType.SupplierRefund,
                 OperationDate = r.OperationDate, RecordedAtUtc = m.CreatedAtUtc, Reference = r.Reference, Amount = m.Amount,
                 RelatedSaleNumber = null, RelatedReceiptNumber = r.ReceiptNumber, PaymentMethod = r.Method == PaymentMethod.Cash ? "Cash" : "Bank" };
-        var all = sales.Concat(payments).Concat(receipts).Concat(returns).Concat(refunds).Concat(supplierPayments).Concat(purchaseReturns).Concat(supplierRefunds);
+        var openings = from m in movements
+            join o in db.PartyOpeningBalances.AsNoTracking() on new { m.TenantId, Id = m.OpeningBalanceId } equals new { o.TenantId, Id = (Guid?)o.Id }
+            select new SourceRow { MovementId = m.Id, DocumentId = o.Id, DocumentNumber = o.Number, Type = StatementEntryType.OpeningBalance,
+                OperationDate = o.OperationDate, RecordedAtUtc = m.CreatedAtUtc, Reference = o.Reason, Amount = m.Amount,
+                RelatedSaleNumber = null, RelatedReceiptNumber = null, PaymentMethod = null };
+        var collections = from m in movements
+            join c in db.CustomerCollections.AsNoTracking() on new { m.TenantId, Id = m.CollectionId } equals new { c.TenantId, Id = (Guid?)c.Id }
+            select new SourceRow { MovementId = m.Id, DocumentId = c.Id, DocumentNumber = c.Number, Type = StatementEntryType.CustomerCollection,
+                OperationDate = c.OperationDate, RecordedAtUtc = m.CreatedAtUtc, Reference = c.Reference, Amount = m.Amount,
+                RelatedSaleNumber = null, RelatedReceiptNumber = null, PaymentMethod = c.Method == PaymentMethod.Cash ? "Cash" : c.Method == PaymentMethod.Card ? "Card" : "Bank" };
+        var all = sales.Concat(payments).Concat(receipts).Concat(returns).Concat(refunds).Concat(supplierPayments).Concat(purchaseReturns).Concat(supplierRefunds).Concat(openings).Concat(collections);
         var opening = from.HasValue ? await all.Where(x => x.OperationDate < from.Value).SumAsync(x => (decimal?)x.Amount, ct) ?? 0 : 0;
         var period = all;
         if (from.HasValue) period = period.Where(x => x.OperationDate >= from.Value);
@@ -71,7 +81,7 @@ public sealed class PartyStatementQuery(IslekDbContext db)
         {
             Count = g.Count(), Debit = g.Sum(x => x.Amount > 0 ? x.Amount : 0), Credit = g.Sum(x => x.Amount < 0 ? -x.Amount : 0)
         }).SingleOrDefaultAsync(ct);
-        var ordered = period.OrderBy(x => x.OperationDate).ThenBy(x => x.RecordedAtUtc).ThenBy(x => x.MovementId);
+        var ordered = period.OrderBy(x => x.OperationDate).ThenBy(x => x.Type == StatementEntryType.OpeningBalance ? 0 : 1).ThenBy(x => x.RecordedAtUtc).ThenBy(x => x.MovementId);
         var preceding = offset > 0 ? await ordered.Take(offset).SumAsync(x => (decimal?)x.Amount, ct) ?? 0 : 0;
         var rows = await ordered.Skip(offset).Take(limit).ToListAsync(ct);
         var balance = opening + preceding;

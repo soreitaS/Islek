@@ -46,7 +46,7 @@ public sealed class GoodsReceiptsController(IslekDbContext db, IUserContext user
     }
 
     [HttpGet("supplier-balances")]
-    public async Task<IActionResult> Balances(CancellationToken ct) => Ok(await db.PartyMovements.AsNoTracking().Where(x => x.ReceiptId != null || x.SupplierPaymentId != null || x.PurchaseReturnId != null || x.SupplierRefundId != null)
+    public async Task<IActionResult> Balances(CancellationToken ct) => Ok(await db.PartyMovements.AsNoTracking().Where(x => x.ReceiptId != null || x.SupplierPaymentId != null || x.PurchaseReturnId != null || x.SupplierRefundId != null || (x.OpeningBalanceId != null && db.PartyOpeningBalances.Any(o => o.Id == x.OpeningBalanceId && o.Side == Islek.Domain.Parties.PartyBalanceSide.Supplier)))
         .GroupBy(x => x.PartyId).Select(x => new { PartyId = x.Key, Payable = -x.Sum(m => m.Amount) }).ToListAsync(ct));
 
     [HttpPost]
