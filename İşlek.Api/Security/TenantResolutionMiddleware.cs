@@ -21,7 +21,7 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
                 await Results.Problem(statusCode: 403, title: "Bu işletmeye erişim yetkiniz yok.").ExecuteAsync(context);
                 return;
             }
-            tenant.Initialize(membership.TenantId, membership.Role);
+            tenant.Initialize(membership.TenantId, membership.Role, membership.CanCollectPayments, membership.CanSellOnCredit, membership.CanReturnSales, membership.CanRefundSales, membership.CanChangeSalePrices, membership.MaxDiscountPercent);
         }
         await next(context);
     }

@@ -18,6 +18,7 @@ public static class SecurityRegistration
         services.AddScoped<VerifiedTenantContext>();
         services.AddScoped<ITenantContext>(provider => provider.GetRequiredService<VerifiedTenantContext>());
         services.AddScoped<IAuthorizationHandler, TenantOwnerHandler>();
+        services.AddScoped<IAuthorizationHandler, SalesAccessHandler>();
 
         services.AddIdentityCore<IslekIdentityUser>(options =>
         {
@@ -47,6 +48,8 @@ public static class SecurityRegistration
         services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
             .AddPolicy("TenantOwner", policy => policy.RequireAuthenticatedUser().AddRequirements(new TenantOwnerRequirement()));
+        foreach (var (name, operation) in new[] { ("SalesAccess", "Read"), ("SalesCollect", "Collect"), ("SalesReturn", "Return"), ("SalesRefund", "Refund"), ("SalesAccounts", "Accounts") })
+            services.AddAuthorizationBuilder().AddPolicy(name, policy => policy.RequireAuthenticatedUser().AddRequirements(new SalesRequirement(operation)));
         services.AddAntiforgery(options =>
         {
             options.HeaderName = "X-CSRF-TOKEN";
