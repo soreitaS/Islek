@@ -1,0 +1,206 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject CollectionPendingStore Store
+@using Microsoft.JSInterop
+@using System.Net
+@using static Islek.Web.Components.CollectionDetails
+
+<UiDialog Title="@(showStatement ? "Cari ekstre" : detail?.Collection.Number ?? (pending is null ? "Toplu tahsilat" : "Toplu tahsilat sonucunu kontrol et"))" Description="@(detail is not null ? "Toplu tahsilat dağılımı" : pending?.CustomerName ?? (party is null ? "Açık kalemlere dağıtım" : $"{party.Code} · {party.Name}"))" Class="@(showStatement ? "statement-modal" : null)" Busy="busy" Closed="Closed">
+    @if (showStatement)
+    {
+        <PartyStatementView TenantId="TenantId" PartyId="activeCustomerId" BackText="Toplu tahsilata dön" Back="() => showStatement = false" />
+    }
+    else
+    {
+        @if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p></div> }
+        @if (loading) { <div class="modal-body"><p role="status">Tahsilat bilgileri yükleniyor…</p></div> }
+        else if (pending is { } draft)
+        {
+            <div class="modal-body"><p>Önceki isteğin sonucu henüz doğrulanmadı. Aynı komutu tekrar kontrol etmek tahsilatı ikinci kez oluşturmaz.</p><dl class="details-list"><div><dt>Müşteri</dt><dd>@draft.CustomerName</dd></div><div><dt>Tahsilat tutarı</dt><dd>@Money(draft.Payload.Amount)</dd></div><div><dt>Yöntem</dt><dd>@Method(draft.Payload.Method)</dd></div><div><dt>İşlem tarihi</dt><dd>@draft.Payload.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Dağıtım</dt><dd>@draft.Payload.Allocations.Count kalem</dd></div><div><dt>Açıklama</dt><dd>@(draft.Payload.Reference ?? "—")</dd></div></dl></div>
+            <footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Kapat</button><button class="button" disabled="@busy" @onclick="Retry">@(busy ? "Kontrol ediliyor…" : "Kaydı kontrol et / tekrar dene")</button></footer>
+        }
+        else if (detail is not null)
+        {
+            <CollectionDetails Detail="detail" Back="Initialize" Closed="Closed" />
+        }
+        else if (!ready || needsReview)
+        {
+            <div class="modal-body"><button class="button secondary" @onclick="Initialize">Güncel açık kalemleri yükle</button><p class="muted small">Güncel borçlar üzerinden tutar ve dağılımı yeniden kontrol edin.</p></div><footer class="modal-footer"><button class="button secondary" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+        }
+        else
+        {
+            <EditForm Model="input" OnValidSubmit="Submit" @key="input"><fieldset class="blazor-form-fields" disabled="@(busy || reading)"><legend class="sr-only">Toplu tahsilat bilgileri</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+                <p>Açık satış ve müşteri devri toplamı: <strong>@Money(totalAmount)</strong></p>
+                <p class="muted small">Alınan tutarın tamamını açık kalemlere dağıtın. İsterseniz eskiden yeniye doldurup kontrol edin. Müşteri avansı ve tedarikçi borcu kendiliğinden mahsup edilmez. Tek tahsilatta en fazla 100 kalem seçilebilir.</p>
+                <div class="field"><label for="collection-total">Toplam tahsilat (₺)</label><InputNumber id="collection-total" @bind-Value="input.Amount" min="0.01" max="1000000000" step="0.01" /></div>
+                <div class="form-row"><div class="field"><label for="collection-method">Tahsilat yöntemi</label><InputSelect id="collection-method" @bind-Value="input.Method" @bind-Value:after="MethodChanged"><option value="Cash">Nakit</option><option value="Card">Kart</option><option value="Bank">Banka</option></InputSelect></div><div class="field"><label for="collection-account">Tahsilat hesabı</label><InputSelect id="collection-account" @bind-Value="input.AccountId"><option value="">Hesap seçin</option>@foreach (var account in input.EligibleAccounts) { <option value="@account.Id">@account.Code · @account.Name</option> }</InputSelect></div></div>
+                @if (!input.EligibleAccounts.Any()) { <p class="muted small">Bu yönteme uygun hesap yok. Kasa / Banka ekranından hesap ekleyip bu ekranı yeniden açın.</p> }
+                <div class="field"><label for="collection-date">Tahsilat tarihi</label><InputDate id="collection-date" @bind-Value="input.OperationDate" min="@input.MinimumDate.ToString("yyyy-MM-dd")" max="2100-12-31" /></div>
+                <div class="field"><label for="collection-reference">Açıklama / referans (isteğe bağlı)</label><InputText id="collection-reference" @bind-Value="input.Reference" maxlength="200" /></div>
+                <button class="button secondary" type="button" @onclick="AutoAllocate">Eskiden yeniye dağıt</button>
+                @if (input.HasValidAmounts)
+                {
+                    <p class="receipt-preview" role="status">Tahsilat: @Money(input.Amount ?? 0) · Dağıtılan: @Money(input.Allocated) · @(input.Allocated > (input.Amount ?? 0) ? "Fazla dağıtım" : "Dağıtılmayan"): @Money(Math.Abs((input.Amount ?? 0) - input.Allocated))</p>
+                }
+                else { <p class="receipt-preview" role="status">Geçerli, 0–1.000.000.000 TL arasında tutarlar girin.</p> }
+                <h3>Açık kalemler</h3>
+                @foreach (var row in input.Rows)
+                {
+                    <article class="receipt-line collection-part" @key="row.Item.Id"><strong>@row.Item.Number · @(row.Item.Kind == "Opening" ? "Müşteri devri" : "Satış")</strong><p>@row.Item.OperationDate.ToString("dd.MM.yyyy") · Kalan: @Money(row.Item.RemainingAmount)</p><div class="field"><label for="@($"part-{row.Item.Id}")">Bu kaleme ayrılan (₺) · @row.Item.Number</label><InputNumber id="@($"part-{row.Item.Id}")" @bind-Value="row.Amount" min="0" max="@row.Item.RemainingAmount.ToString(CultureInfo.InvariantCulture)" step="0.01" placeholder="0,00" /></div></article>
+                }
+                @if (input.Rows.Count == 0) { <p>Bu müşteride açık satış veya pozitif devir kalemi yok.</p> }
+                <p class="muted small">Bu işlem alınmış ödemeyi kaydeder; banka transferi veya kart çekimi başlatmaz.</p>
+            </div><footer class="modal-footer"><button class="button secondary" type="button" @onclick="() => Closed.InvokeAsync()">Vazgeç</button><button class="button" type="submit" disabled="@(input.Rows.Count == 0 || !input.EligibleAccounts.Any())">@(busy ? "Kaydediliyor…" : "Tahsilatı ve dağılımı kaydet")</button></footer></fieldset></EditForm>
+            <section class="modal-body"><h3>Toplu tahsilat geçmişi</h3>
+                @if (readError is not null) { <p class="form-error" role="alert">@readError</p><button class="button secondary compact" disabled="@reading" @onclick="RetryRead">Yeniden dene</button> }
+                @if (reading) { <p role="status">Kayıtlar yükleniyor…</p> }
+                else if (history is { } list)
+                {
+                    @foreach (var receipt in list.Entries) { <article class="receipt-line" @key="receipt.Id"><strong>@receipt.Number · @Money(receipt.Amount)</strong><p>@receipt.OperationDate.ToString("dd.MM.yyyy") · @receipt.AccountCode · @receipt.CreatedByName</p><button class="text-button" disabled="@busy" @onclick="() => LoadDetail(receipt.Id)">Dağılımı göster</button></article> }
+                    @if (list.Entries.Count == 0) { <p>Henüz toplu tahsilat yok.</p> }
+                    <div class="statement-pagination"><span>@list.TotalCount kayıt</span><div><button class="button secondary compact" disabled="@(busy || list.Offset == 0)" @onclick="() => LoadHistory(Math.Max(0, list.Offset - list.Limit))">Önceki</button><button class="button secondary compact" disabled="@(busy || !list.HasMore)" @onclick="() => LoadHistory(list.Offset + list.Limit)">Sonraki</button></div></div>
+                }
+                <button class="button secondary" disabled="@(busy || reading)" @onclick="() => showStatement = true">Cari ekstreyi aç</button>
+            </section>
+        }
+    }
+</UiDialog>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid CustomerId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private Guid userId, activeCustomerId;
+    private PartyInfo? party;
+    private CollectionInput input = new();
+    private CollectionHistory? history;
+    private CollectionDetail? detail;
+    private PendingCollection? pending;
+    private decimal totalAmount;
+    private bool busy, loading, ready, needsReview, reading, disposed, showStatement;
+    private string? error, readError;
+    private int requestedOffset;
+    private Guid? requestedDetail;
+    private string Root => $"api/v1/tenants/{TenantId}/parties/{activeCustomerId}/collections";
+    protected override async Task OnInitializedAsync() { userId = Session.User!.UserId; activeCustomerId = CustomerId; await Initialize(); }
+    private async Task Initialize()
+    {
+        if (loading || disposed) return;
+        var ct = lifetime.Token;
+        loading = true; ready = false; detail = null; history = null; error = readError = null;
+        try
+        {
+            pending = await Store.ReadAsync(userId, TenantId);
+            if (pending is not null) return;
+            party = await Api.GetAsync<PartyInfo>($"api/v1/tenants/{TenantId}/parties/{activeCustomerId}", ct);
+            if (!party.IsCustomer || party.IsGeneralCustomer) { error = "Geçerli kayıtlı müşteri seçin."; return; }
+            var rows = new List<CollectionOpenItem>();
+            CollectionOpenPage? first = null;
+            for (var offset = 0; ;)
+            {
+                var page = await Api.GetAsync<CollectionOpenPage>($"{Root}/open-items?offset={offset}&limit=100", ct);
+                first ??= page;
+                if (first.TotalCount != page.TotalCount || first.TotalAmount != page.TotalAmount || page.Offset != offset || (page.HasMore && page.Entries.Count == 0)) throw new InvalidOperationException("Açık kalemler yükleme sırasında değişti. Güncel listeyi yeniden yükleyin.");
+                rows.AddRange(page.Entries);
+                if (!page.HasMore) break;
+                offset += page.Entries.Count;
+            }
+            if (rows.Count != first.TotalCount || rows.Select(x => (x.Kind, x.Id)).Distinct().Count() != rows.Count || rows.Sum(x => x.RemainingAmount) != first.TotalAmount) throw new InvalidOperationException("Açık kalemler yükleme sırasında değişti. Güncel listeyi yeniden yükleyin.");
+            var accounts = new List<CollectionAccount>();
+            for (var offset = 0; ;)
+            {
+                var page = await Api.GetAsync<CollectionAccountPage>($"api/v1/tenants/{TenantId}/sales/available-accounts?offset={offset}&limit=100", ct);
+                if (page.Offset != offset || (page.HasMore && page.Entries.Count == 0)) throw new InvalidOperationException("Hesap listesi yüklenemedi. Yeniden deneyin.");
+                accounts.AddRange(page.Entries);
+                if (!page.HasMore) break;
+                offset += page.Entries.Count;
+            }
+            history = await Api.GetAsync<CollectionHistory>($"{Root}?limit=25", ct);
+            input = new() { Rows = rows.Select(x => new CollectionAllocationInput(x)).ToList(), Accounts = accounts, OperationDate = await Store.TodayAsync() };
+            totalAmount = first.TotalAmount; requestedOffset = 0; requestedDetail = null; needsReview = false; ready = true;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private void MethodChanged() => input.AccountId = null;
+    private void AutoAllocate()
+    {
+        error = null;
+        if (input.Amount is not { } amount || amount is <= 0 or > 1000000000 || decimal.Round(amount, 2) != amount) { error = "Önce pozitif, en fazla 1.000.000.000 TL ve iki ondalıklı tahsilat tutarını girin."; return; }
+        var remaining = amount; var used = 0;
+        foreach (var row in input.Rows)
+        {
+            var value = used < 100 && row.Item.OperationDate <= input.OperationDate ? Math.Min(remaining, row.Item.RemainingAmount) : 0;
+            row.Amount = value > 0 ? value : null; remaining -= value; if (value > 0) used++;
+        }
+    }
+    private Task RetryRead() => requestedDetail is { } id ? LoadDetail(id) : LoadHistory(requestedOffset);
+    private async Task LoadHistory(int offset)
+    {
+        if (busy || reading) return;
+        reading = true; readError = null; history = null; requestedOffset = offset; requestedDetail = null;
+        try { history = await Api.GetAsync<CollectionHistory>($"{Root}?offset={offset}&limit=25", lifetime.Token); }
+        catch (ApiException ex) { readError = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { reading = false; }
+    }
+    private async Task LoadDetail(Guid id)
+    {
+        if (busy || reading) return;
+        reading = true; readError = null; requestedDetail = id;
+        try { detail = await Api.GetAsync<CollectionDetail>($"{Root}/{id}", lifetime.Token); }
+        catch (ApiException ex) { readError = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { reading = false; }
+    }
+    private async Task Submit()
+    {
+        if (busy || reading || loading || needsReview || !ready || party is null || pending is not null) return;
+        busy = true; error = null;
+        try
+        {
+            var parts = input.Rows.Where(x => x.Amount > 0).Select(x => new CollectionPart(x.Item.Kind, x.Item.Id, x.Amount!.Value)).ToList();
+            var request = new CollectionRequest(input.AccountId!.Value, input.Amount!.Value, input.Method, input.OperationDate!.Value, parts, PartyContactInput.Optional(input.Reference));
+            var candidate = new PendingCollection(Guid.NewGuid(), party.Id, party.Name, request);
+            pending = await Store.ReserveAsync(userId, TenantId, candidate);
+            if (pending.Key != candidate.Key) return;
+            await SendPending();
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Retry()
+    {
+        if (busy || pending is null) return;
+        busy = true; error = null;
+        try { await SendPending(); }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task SendPending()
+    {
+        var draft = pending!; activeCustomerId = draft.CustomerId;
+        try
+        {
+            var posted = await Api.PostWithKeyAsync<CollectionDetail>(Root, draft.Payload, draft.Key);
+            await Store.ClearAsync(userId, TenantId, draft);
+            pending = null; detail = posted;
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Message;
+            if (ex.Code == "collection_items_changed" || ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound)
+            {
+                await Store.ClearAsync(userId, TenantId, draft);
+                pending = null; ready = false; needsReview = true;
+            }
+            else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Tahsilatın sonucu doğrulanamadı. Yeni tahsilat oluşturmayın; aynı kaydı kontrol edin.";
+        }
+    }
+    private static string StorageMessage(Exception ex) => ex is InvalidOperationException ? ex.Message : "Güvenli tahsilat kaydı için tarayıcı oturum depolaması gerekli. Depolamaya izin verip yeniden deneyin; bekleyen kayıt silinmedi.";
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

@@ -1,7 +1,11 @@
 @implements IDisposable
 @inject ApiClient Api
 
-@if (showOpening && IsOwner)
+@if (showCollection && IsOwner)
+{
+    <CollectionDialog TenantId="TenantId" CustomerId="PartyId" Closed="Closed" />
+}
+else if (showOpening && IsOwner)
 {
     <PartyOpeningDialog TenantId="TenantId" PartyId="PartyId" Closed="Closed" />
 }
@@ -27,7 +31,7 @@ else
                 @if (item.IsGeneralCustomer) { <p class="muted small">İsimsiz peşin satışların ortak kartıdır. Kişisel iletişim bilgisi tutulmaz; iadeler ilgili satış belgesinden izlenir.</p> }
                 <dl class="details-list"><div><dt>Cari kodu</dt><dd>@item.Code</dd></div><div><dt>Telefon</dt><dd>@(item.Phone ?? "Belirtilmedi")</dd></div><div><dt>E-posta</dt><dd>@(item.Email ?? "Belirtilmedi")</dd></div><div><dt>Tür</dt><dd>@if (item.IsCustomer) { <span class="badge">Müşteri</span> }@if (item.IsSupplier) { <span class="badge peach">Tedarikçi</span> }</dd></div></dl>
             </div>
-            <footer class="modal-footer">@if (IsOwner) { <button class="button secondary" @onclick="() => showStatement = true">Cari ekstre</button> }@if (IsOwner && !item.IsGeneralCustomer) { <button class="button secondary" @onclick="() => showOpening = true">Devir bakiyesi</button><button class="button secondary" @onclick="() => editing = true"><UiIcon Name="person" />İletişim bilgilerini düzenle</button> }<button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
+            <footer class="modal-footer">@if (IsOwner && item.IsCustomer && !item.IsGeneralCustomer) { <button class="button" @onclick="() => showCollection = true">Toplu tahsilat</button> }@if (IsOwner) { <button class="button secondary" @onclick="() => showStatement = true">Cari ekstre</button> }@if (IsOwner && !item.IsGeneralCustomer) { <button class="button secondary" @onclick="() => showOpening = true">Devir bakiyesi</button><button class="button secondary" @onclick="() => editing = true"><UiIcon Name="person" />İletişim bilgilerini düzenle</button> }<button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
         }
     }
 </UiDialog>
@@ -41,7 +45,7 @@ else
     [Parameter] public EventCallback<PartyInfo> Changed { get; set; }
     private readonly CancellationTokenSource lifetime = new();
     private PartyInfo? party;
-    private bool loading, saving, editing, showStatement, showOpening, disposed;
+    private bool loading, saving, editing, showStatement, showOpening, showCollection, disposed;
     private string? error, notice;
     protected override Task OnInitializedAsync() => Load();
     private async Task Load()

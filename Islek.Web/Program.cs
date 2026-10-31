@@ -13,5 +13,6 @@ builder.Services.AddScoped<WorkspaceSession>();
 builder.Services.AddScoped<StockCountPendingStore>();
 builder.Services.AddScoped<CardImportPendingStore>();
 builder.Services.AddScoped<PartyOpeningPendingStore>();
+builder.Services.AddScoped<CollectionPendingStore>();
 builder.Services.AddScoped<CsvDownloads>();
 await builder.Build().RunAsync();

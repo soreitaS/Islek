@@ -1,0 +1,19 @@
+<div class="modal-body"><dl class="details-list">
+    <div><dt>Müşteri</dt><dd>@Detail.Collection.CustomerName</dd></div><div><dt>Tahsilat tutarı</dt><dd>@Money(Detail.Collection.Amount)</dd></div>
+    <div><dt>Hesap</dt><dd>@Detail.Collection.AccountCode</dd></div><div><dt>Yöntem</dt><dd>@Method(Detail.Collection.Method)</dd></div>
+    <div><dt>İşlem tarihi</dt><dd>@Detail.Collection.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Kaydeden</dt><dd>@Detail.Collection.CreatedByName</dd></div>
+    <div><dt>Kayıt zamanı</dt><dd>@Detail.Collection.RecordedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm", CultureInfo.GetCultureInfo("tr-TR"))</dd></div><div><dt>Açıklama</dt><dd>@(Detail.Collection.Reference ?? "—")</dd></div>
+</dl><h3>Dağıtım</h3>
+@foreach (var line in Detail.Allocations)
+{
+    <article class="receipt-line"><strong>@line.DocumentNumber · @Money(line.Amount)</strong><p>@(line.Kind == "Sale" ? "Satış tahsilat payı" : "Müşteri devir tahsilatı")</p>@if (line.Kind == "Sale") { <a class="text-button" href="@($"/ui/sales?id={line.TargetId}")">Satışı aç</a> }</article>
+}
+</div>
+<footer class="modal-footer"><button class="button secondary" @onclick="() => Back.InvokeAsync()">Açık kalemlere dön</button><button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
+@code {
+    [Parameter, EditorRequired] public CollectionDetail Detail { get; set; } = default!;
+    [Parameter] public EventCallback Back { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    public static string Money(decimal value) => (value < 0 ? "-₺" : "₺") + Math.Abs(value).ToString("N2", CultureInfo.GetCultureInfo("tr-TR"));
+    public static string Method(string value) => value switch { "Cash" => "Nakit", "Card" => "Kart", "Bank" => "Banka", _ => value };
+}
