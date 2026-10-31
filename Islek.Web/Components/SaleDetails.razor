@@ -1,0 +1,42 @@
+@implements IDisposable
+@inject ApiClient Api
+
+<UiDialog Title="@(sale?.Number ?? "Satış detayı")" Description="Satış bilgileri" Class="receipt-modal" Closed="Closed">
+    <div class="modal-body">
+        @if (loading) { <p role="status">Satış yükleniyor…</p> }
+        else if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="Load">Yeniden dene</button> }
+        else if (sale is { } item)
+        {
+            <p>@item.CustomerCode · @item.CustomerName</p><p>@item.OperationDate.ToString("dd.MM.yyyy") · @item.Reference</p>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Satış satırları"><table class="data-table"><thead><tr><th>Ürün</th><th>Miktar</th><th>Birim fiyat</th><th>KDV</th><th>İskonto</th><th>Toplam</th></tr></thead><tbody>
+                @foreach (var line in item.Lines)
+                {
+                    <tr><td><strong>@line.Sku · @line.Name</strong>@if (line.DiscountReason is not null) { <small class="receipt-supplier">@line.DiscountReason</small> }</td><td>@line.Quantity.ToString("#,0.####", Turkish) @line.Unit</td><td>@Money(line.UnitPrice) <small>@(line.PriceMode == "TaxInclusive" ? "KDV dahil" : "KDV hariç")</small></td><td>%@line.TaxRate.ToString("0.##", Turkish)</td><td>@Money(line.DiscountAmount)</td><td class="price-cell">@Money(line.TotalAmount)</td></tr>
+                }
+            </tbody></table></div>
+            <dl class="details-list"><div><dt>KDV hariç</dt><dd>@Money(item.NetAmount)</dd></div><div><dt>KDV</dt><dd>@Money(item.TaxAmount)</dd></div><div><dt>KDV dahil toplam</dt><dd>@Money(item.TotalAmount)</dd></div><div><dt>İadeler sonrası tutar</dt><dd>@Money(item.AdjustedTotalAmount)</dd></div><div><dt>Net tahsilat</dt><dd>@Money(item.NetPaidAmount)</dd></div><div><dt>Kalan borç</dt><dd>@Money(item.RemainingAmount)</dd></div><div><dt>Geri ödenecek</dt><dd>@Money(item.RefundDueAmount)</dd></div><div><dt>Vade</dt><dd>@(item.DueDate?.ToString("dd.MM.yyyy") ?? "Belirtilmedi")</dd></div></dl>
+            <p class="muted small">Kesinleşmiş satış değiştirilemez/silinemez. Tahsilat, iade, vade düzenleme ve paylaşım işlemleri mevcut Satışlar arayüzünde kullanılabilir.</p>
+        }
+    </div><footer class="modal-footer">@if (sale is not null) { <a class="button secondary" href="@($"/api/v1/tenants/{TenantId}/sales/{SaleId}/summary/print")" target="_blank" rel="noopener noreferrer">Yazdır / PDF olarak kaydet</a> }<button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid SaleId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private SaleInfo? sale;
+    private bool loading;
+    private string? error;
+    private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
+    public static string Money(decimal value) => (value < 0 ? "-₺" : "₺") + value.ToString("#,0.00##", Turkish).TrimStart('-');
+    protected override Task OnInitializedAsync() => Load();
+    private async Task Load()
+    {
+        loading = true; error = null; sale = null;
+        try { sale = await Api.GetAsync<SaleInfo>($"api/v1/tenants/{TenantId}/sales/{SaleId}", lifetime.Token); }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
+}

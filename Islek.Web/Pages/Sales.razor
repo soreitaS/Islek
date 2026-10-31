@@ -1,0 +1,12 @@
+@page "/sales"
+@inject WorkspaceSession Session
+
+<PageTitle>Satışlar · İşlek</PageTitle>
+<WorkspaceGate>
+    @if (Session.Tenant is { } membership)
+    {
+        @if (membership.IsOwner || membership.Role == "Cashier") { <SaleCatalog @key="membership.TenantId" Membership="membership" SelectedSale="Id" /> }
+        else { <p class="read-only-note">Satış ekranına erişim yetkiniz bulunmuyor.</p> }
+    }
+</WorkspaceGate>
+@code { [SupplyParameterFromQuery] public Guid? Id { get; set; } }

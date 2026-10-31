@@ -1,0 +1,194 @@
+@implements IAsyncDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject SalePendingStore Store
+@inject IJSRuntime JS
+@using Microsoft.JSInterop
+@using System.Net
+@using static Islek.Web.Components.SaleDetails
+
+<UiDialog Title="@(pending is null ? "Yeni satış" : "Satış sonucunu kontrol et")" Description="Satış, stok ve seçersen peşin tahsilat birlikte kaydedilir." Class="receipt-modal" Busy="busy" Closed="CloseKeeping">
+    @if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p></div> }
+    @if (loading) { <div class="modal-body"><p role="status">Satış bilgileri yükleniyor…</p></div> }
+    else if (pending is { } draft)
+    {
+        <div class="modal-body"><p>Önceki satışın sonucu henüz doğrulanmadı. Aynı isteği kontrol etmek ikinci satış veya tahsilat oluşturmaz.</p><dl class="details-list"><div><dt>Müşteri</dt><dd>@(draft.CustomerName ?? (draft.Payload.UseGeneralCustomer ? "Genel Müşteri" : draft.Payload.CustomerId.ToString()))</dd></div><div><dt>İşlem tarihi</dt><dd>@draft.Payload.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Satırlar</dt><dd>@draft.Payload.Lines.Count ürün satırı</dd></div><div><dt>Açıklama</dt><dd>@(draft.Payload.Reference ?? "—")</dd></div></dl>
+            @foreach (var line in draft.Payload.Lines) { <article class="receipt-line"><strong>@line.Quantity.ToString("#,0.####", Turkish) × @Money(line.UnitPrice)</strong><p>@line.ProductId · KDV %@line.TaxRate</p></article> }
+        </div><footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Kapat</button><button class="button" disabled="@busy" @onclick="Retry">@(busy ? "Kontrol ediliyor…" : "Kaydı kontrol et / tekrar dene")</button></footer>
+    }
+    else if (!ready || needsReview)
+    {
+        <div class="modal-body"><button class="button secondary" @onclick="Initialize">Güncel satış bilgilerini yükle</button><button class="button secondary" @onclick="ShowDrafts">Sepetler</button><p class="muted small">Müşteri, ürün, stok ve hesapları yükleyip satışı yeniden kontrol edin.</p></div><footer class="modal-footer"><button class="button secondary" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+    }
+    else
+    {
+        <div @ref="formHost"><EditForm Model="input" OnValidSubmit="Submit" @key="input"><fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">Satış bilgileri</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+            <div class="draft-status" role="status">@draftMessage</div>
+            <div class="field"><label for="sale-draft-title">Sepet adı (isteğe bağlı)</label><input id="sale-draft-title" name="draftTitle" maxlength="100" value="@draftTitle" @onchange="TitleChanged" /></div>
+            @if (restored)
+            {
+                <section class="draft-review"><p>Sepet geri açıldı. Güncel fiyat ve stok bilgilerini kontrol edin.</p>
+                    @foreach (var message in review.Errors.Concat(review.Changes)) { <p>@message</p> }
+                    @if (review.Changes.Count > 0) { <button class="button secondary compact" type="button" @onclick="ApplyCurrentPrices">Güncel kart fiyatlarını uygula</button><label class="draft-ack"><input type="checkbox" @bind="reviewed" /> Değişen bilgileri kontrol ettim; sepetteki fiyatlarla devam et</label> }
+                </section>
+            }
+
+            <div class="field"><label for="sale-customer">Müşteri</label><InputSelect id="sale-customer" name="customerId" @bind-Value="input.Customer" @bind-Value:after="CustomerChanged"><option value="">Müşteri seçin</option>@if (input.CanCollect) { <option value="general">Genel Müşteri · Peşin satış</option> }@if (Guid.TryParse(input.Customer, out var missingCustomer) && !customers.Any(x => x.Id == missingCustomer)) { <option value="@input.Customer">Müşteri artık listede yok</option> }@foreach (var customer in customers) { <option value="@customer.Id">@customer.Code · @customer.Name</option> }</InputSelect><small>İsimsiz satış için Genel Müşteri’yi seç.</small></div>
+            <div class="field"><label for="sale-settlement">Satış şekli</label><InputSelect id="sale-settlement" name="settlement" @bind-Value="input.Settlement" @bind-Value:after="SettlementChanged"><option value="Credit" disabled="@(!input.CanCredit || input.Customer == "general")">Veresiye · sonra tahsil et</option><option value="Immediate" disabled="@(!input.CanCollect)">Peşin · şimdi tahsil et</option></InputSelect></div>
+            <div class="form-row"><div class="field"><label for="sale-date">İşlem tarihi</label><InputDate id="sale-date" name="operationDate" @bind-Value="input.OperationDate" min="2000-01-01" max="2100-12-31" /></div><div class="field"><label for="sale-reference">Açıklama / referans (isteğe bağlı)</label><InputText id="sale-reference" name="reference" @bind-Value="input.Reference" maxlength="200" /></div></div>
+            @if (input.Settlement == "Credit") { <div class="field"><label for="sale-due-date">Vade tarihi (isteğe bağlı)</label><InputDate id="sale-due-date" name="dueDate" @bind-Value="input.DueDate" min="@input.OperationDate?.ToString("yyyy-MM-dd")" max="2100-12-31" /><small>Boş bırakırsanız satış vadesiz izlenir.</small></div> }
+            @foreach (var line in input.Lines)
+            {
+                <fieldset class="receipt-line" data-receipt-line data-draft-catalog="@line.DraftCatalog" @key="line.Key"><legend>Ürün satırı</legend>
+                    <div class="field"><label for="@($"product-{line.Key}")">Ürün</label><InputSelect id="@($"product-{line.Key}")" name="productId" @bind-Value="line.ProductId" @bind-Value:after="() => ProductChanged(line)"><option value="">Ürün seçin</option>@if (line.ProductId is { } missingProduct && !input.Products.Any(x => x.Id == missingProduct)) { <option value="@missingProduct">Ürün kullanılamıyor</option> }@foreach (var product in input.Products) { <option value="@product.Id">@product.Sku · @product.Name</option> }</InputSelect></div>
+                    <div class="receipt-line-values"><div class="field"><label for="@($"quantity-{line.Key}")">Miktar</label><SaleNumber id="@($"quantity-{line.Key}")" InitialText="@(line.DraftValues?.GetValueOrDefault("quantity"))" name="quantity" @bind-Value="line.Quantity" min="0.0001" max="1000000" step="0.0001" /></div><div class="field"><label for="@($"price-{line.Key}")">Birim satış fiyatı (₺)</label><SaleNumber id="@($"price-{line.Key}")" InitialText="@(line.DraftValues?.GetValueOrDefault("unitPrice"))" name="unitPrice" @bind-Value="line.UnitPrice" disabled="@(!input.CanPrice)" min="0" max="1000000000" step="0.0001" /></div><div class="field"><label for="@($"tax-{line.Key}")">KDV (%)</label><SaleNumber id="@($"tax-{line.Key}")" InitialText="@(line.DraftValues?.GetValueOrDefault("taxRate"))" name="taxRate" @bind-Value="line.TaxRate" disabled="@(!input.CanPrice)" min="0" max="100" step="0.01" /></div><div class="field"><label for="@($"mode-{line.Key}")">Satış fiyatı</label><InputSelect id="@($"mode-{line.Key}")" name="priceMode" @bind-Value="line.PriceMode" disabled="@(!input.CanPrice)"><option value="TaxExclusive">KDV hariç</option><option value="TaxInclusive">KDV dahil</option></InputSelect></div></div>
+                    <div class="sale-discount"><div class="field"><label for="@($"discount-kind-{line.Key}")">Satır iskontosu</label><InputSelect id="@($"discount-kind-{line.Key}")" name="discountKind" @bind-Value="line.DiscountKind" @bind-Value:after="() => DiscountChanged(line)" disabled="@(input.DiscountLimit <= 0)"><option value="None">İskonto yok</option><option value="Percentage">Yüzde (%)</option><option value="Amount">Tutar (₺)</option></InputSelect></div>
+                        @if (line.DiscountKind != "None") { <div class="field"><label for="@($"discount-value-{line.Key}")">İskonto değeri</label><SaleNumber id="@($"discount-value-{line.Key}")" InitialText="@(line.DraftValues?.GetValueOrDefault("discountValue"))" name="discountValue" @bind-Value="line.DiscountValue" min="0.01" max="@(line.DiscountKind == "Percentage" ? "100" : "1000000000000000")" step="0.01" /><small>Tutar indirimi satır toplamından düşülür. Yetki sınırı: %@input.DiscountLimit.</small></div><div class="field"><label for="@($"discount-reason-{line.Key}")">İskonto nedeni</label><InputText id="@($"discount-reason-{line.Key}")" name="discountReason" @bind-Value="line.DiscountReason" maxlength="500" /></div> }
+                    </div>@if (input.Products.FirstOrDefault(x => x.Id == line.ProductId) is { } selectedProduct) { <p class="stock-hint muted small">@(selectedProduct.Kind == "Stock" ? $"Mevcut stok: {selectedProduct.StockQuantity ?? 0} {selectedProduct.Unit}" : "Hizmet · stoktan düşmez")</p> }<button class="text-button" type="button" @onclick="() => input.Lines.Remove(line)">Satırı kaldır</button>
+                </fieldset>
+            }
+            <button class="button secondary compact" type="button" disabled="@(input.Lines.Count >= 100)" @onclick="() => input.Lines.Add(new())"><UiIcon Name="plus" />Satır ekle</button>
+            @if (input.Preview is { } preview) { <p class="receipt-preview" role="status">Tahmini toplam: @Money(preview.Total) · KDV hariç: @Money(preview.Net) · KDV: @Money(preview.Tax) · İskonto: @Money(preview.Discount)</p> }
+            else { <p class="receipt-preview" role="status">Geçerli ürün, miktar, fiyat, KDV ve iskonto girin.</p> }
+            @if (input.Settlement == "Immediate")
+            {
+                <fieldset class="receipt-line"><legend>Satış anında tahsilat</legend><label class="split-payment-toggle"><InputCheckbox name="splitPayment" @bind-Value="input.Split" @bind-Value:after="SplitChanged" /> Ödemeyi böl (karma ödeme)</label>
+                    @foreach (var part in VisiblePayments)
+                    {
+                        <div class="checkout-part" data-checkout-part @key="part.Key"><div class="field"><label for="@($"method-{part.Key}")">Tahsilat yöntemi</label><InputSelect id="@($"method-{part.Key}")" name="@(input.Split ? "splitMethod" : "method")" @bind-Value="part.Method" @bind-Value:after="() => part.AccountId = null"><option value="Cash">Nakit</option><option value="Card">Kart</option><option value="Bank">Banka</option></InputSelect></div><div class="field"><label for="@($"account-{part.Key}")">Tahsilat hesabı</label><InputSelect id="@($"account-{part.Key}")" name="@(input.Split ? "splitAccountId" : "accountId")" @bind-Value="part.AccountId"><option value="">Hesap seçin</option>@foreach (var account in input.EligibleAccounts(part)) { <option value="@account.Id">@account.Code · @account.Name</option> }</InputSelect>@if (!input.EligibleAccounts(part).Any()) { <small>Bu yönteme uygun hesap yok.</small> }</div>
+                            @if (input.Split) { <div class="field"><label for="@($"payment-{part.Key}")">Ödeme tutarı (₺)</label><SaleNumber id="@($"payment-{part.Key}")" InitialText="@part.DraftAmount" name="splitAmount" @bind-Value="part.Amount" min="0.01" max="1000000000" step="0.01" /></div><div class="checkout-part-actions"><button class="text-button" type="button" @onclick="() => FillRest(part)">Kalanı bu satıra yaz</button><button class="text-button" type="button" @onclick="() => input.Payments.Remove(part)">Satırı kaldır</button></div> }
+                        </div>
+                    }
+                    @if (input.Split) { <button class="button secondary compact" type="button" disabled="@(input.Payments.Count >= 10)" @onclick="() => input.Payments.Add(new())">Ödeme satırı ekle</button><p class="receipt-preview" role="status">Dağıtılan ödeme: @Money(PaymentTotal) · En fazla 10 satır.</p> }
+                    <p class="muted small">Nakit → kasa; kart → POS; banka → banka hesabı. Satış ve tahsilatlar tek onayla kaydedilir. Bu işlem banka transferi veya kart çekimi başlatmaz.</p>
+                </fieldset>
+            }
+            <p class="muted small">Kesin tutarlar sunucuda hesaplanır. Ürün kartı fiyatı değişmez. Kesinleşmiş satış değiştirilemez/silinemez; bu kayıt resmi fatura değildir. Sepet bu tarayıcıda saklanır; stok ayırmaz.</p>
+        </div><footer class="modal-footer"><button class="button secondary" type="button" @onclick="ShowDrafts">Sepetler</button><button class="button secondary" type="button" disabled="@(draftToken is null)" @onclick="Hold">Beklet ve yeni satış</button><button class="button secondary" type="button" disabled="@(draftToken is null)" @onclick="Discard">Vazgeç</button><button class="button" type="submit" disabled="@(draftToken is null)">@(busy ? "Kaydediliyor…" : "Satışı kaydet")</button></footer></fieldset></EditForm></div>
+    }
+</UiDialog>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid? DraftId { get; set; }
+    [Parameter] public bool Fresh { get; set; }
+    [Parameter] public EventCallback DraftsRequested { get; set; }
+    [Parameter] public EventCallback Held { get; set; }
+    [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<SaleInfo> Saved { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
+    private Guid userId;
+    private SaleInput input = new();
+    private List<PartyInfo> customers = [];
+    private PendingSale? pending;
+    private bool busy, loading, ready, needsReview, disposed;
+    private string? error;
+    private IEnumerable<SalePaymentInput> VisiblePayments => input.Split ? input.Payments : input.Payments.Take(1);
+    private decimal PaymentTotal => input.Payments.Sum(x => x.Amount is > 0 and <= 1000000000 ? x.Amount.Value : 0);
+    protected override async Task OnInitializedAsync() { userId = Session.User!.UserId; await Initialize(); }
+    private async Task Initialize()
+    {
+        if (loading || disposed) return;
+        var ct = lifetime.Token; loading = true; ready = false; error = null;
+        try
+        {
+            pending = await Store.ReadAsync(userId, TenantId);
+            if (pending is not null) return;
+            if (!(Membership.IsOwner || Membership.Role == "Cashier" && (Membership.CanSellOnCredit || Membership.CanCollectPayments))) { error = "Satış oluşturma yetkiniz bulunmuyor."; return; }
+            var products = await All<ProductInfo>("products", ct);
+            customers = (await All<PartyInfo>("parties", ct)).Where(x => x.IsCustomer && !x.IsGeneralCustomer).ToList();
+            var accounts = new List<CollectionAccount>();
+            if (Membership.IsOwner || Membership.CanCollectPayments)
+            {
+                for (var offset = 0; ;)
+                {
+                    var page = await Api.GetAsync<CollectionAccountPage>($"api/v1/tenants/{TenantId}/sales/available-accounts?offset={offset}&limit=100", ct);
+                    if (page.Offset != offset || page.HasMore && page.Entries.Count == 0) throw new InvalidOperationException("Hesaplar yüklenemedi. Yeniden deneyin.");
+                    accounts.AddRange(page.Entries); if (!page.HasMore) break; offset += page.Entries.Count;
+                }
+            }
+            input = new() { Membership = Membership, Products = products.Where(x => x.IsActive).ToList(), Accounts = accounts, OperationDate = await Store.TodayAsync(), Settlement = Membership.IsOwner || Membership.CanSellOnCredit ? "Credit" : "Immediate" };
+            if (!await LoadDraft(ct)) return;
+            needsReview = false; ready = true;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task<List<T>> All<T>(string kind, CancellationToken ct)
+    {
+        var result = new List<T>();
+        for (var offset = 0; ; offset += 100) { var batch = await Api.GetAsync<List<T>>($"api/v1/tenants/{TenantId}/{kind}?offset={offset}&limit=100", ct); result.AddRange(batch); if (batch.Count < 100) return result; }
+    }
+    private void CustomerChanged() { if (input.Customer == "general") { input.Settlement = "Immediate"; input.DueDate = null; } }
+    private void SettlementChanged() { if (input.Settlement == "Immediate") input.DueDate = null; }
+    private void SplitChanged() { while (input.Payments.Count > 1) input.Payments.RemoveAt(input.Payments.Count - 1); if (input.Payments.Count == 0) input.Payments.Add(new()); input.Payments[0].Amount = null; }
+    private void ProductChanged(SaleLineInput line)
+    {
+        var product = input.Products.FirstOrDefault(x => x.Id == line.ProductId);
+        line.DraftCatalog = null; line.UnitPrice = product?.UnitPrice; line.TaxRate = product?.TaxRate; line.PriceMode = product?.PriceMode ?? "TaxInclusive";
+    }
+    private static void DiscountChanged(SaleLineInput line) { line.DiscountValue = null; line.DiscountReason = null; }
+    private void FillRest(SalePaymentInput part)
+    {
+        if (input.Preview is not { } preview) return;
+        var rest = preview.Total - input.Payments.Where(x => x != part).Sum(x => x.Amount is > 0 and <= 1000000000 ? x.Amount.Value : 0);
+        part.Amount = rest is > 0 and <= 1000000000 ? rest : null;
+    }
+    private async Task Submit()
+    {
+        if (busy || loading || !ready || needsReview || pending is not null) return;
+        busy = true; error = null;
+        try
+        {
+            var savedDraft = await FlushDraft();
+            await RefreshReview();
+            if (review.Errors.Count > 0 || review.Changes.Count > 0 && !reviewed) { error = "Güncel stok ve kart değişikliklerini kontrol edin; fiyatları uygulayın veya değişiklikleri onaylayın."; return; }
+            var candidate = new PendingSale(savedDraft.Id, input.ToRequest(), input.Customer == "general" ? "Genel Müşteri" : customers.FirstOrDefault(x => x.Id.ToString() == input.Customer)?.Name, savedDraft.Id);
+            pending = await Store.ReserveAsync(userId, TenantId, candidate);
+            if (pending.Key != candidate.Key) return;
+            await SendPending();
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Retry()
+    {
+        if (busy || pending is null) return;
+        busy = true; error = null;
+        try { await SendPending(); }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task SendPending()
+    {
+        var draft = pending!;
+        try
+        {
+            var sale = await Api.PostWithKeyAsync<SaleInfo>($"api/v1/tenants/{TenantId}/sales", draft.Payload, draft.Key);
+            await Store.CompleteDraftAsync(userId, TenantId, draft);
+            await Store.ClearAsync(userId, TenantId, draft);
+            pending = null; if (!disposed) await Saved.InvokeAsync(sale);
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Message;
+            if (ex.Code == "sale_conflict" && draft.DraftId is { } postedId)
+            {
+                var posted = await Api.GetAsync<SaleInfo>($"api/v1/tenants/{TenantId}/sales/{postedId}");
+                await Store.CompleteDraftAsync(userId, TenantId, draft); await Store.ClearAsync(userId, TenantId, draft);
+                pending = null; if (!disposed) await Saved.InvokeAsync(posted); return;
+            }
+            if (ex.Code == "insufficient_stock" || ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound)
+            {
+                await Store.ClearAsync(userId, TenantId, draft); pending = null; ready = false; needsReview = true;
+            }
+            else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Satışın sonucu doğrulanamadı. Yeni satış oluşturmayın; aynı kaydı kontrol edin.";
+        }
+    }
+    private static string StorageMessage(Exception ex) => ex is InvalidOperationException ? ex.Message : "Güvenli satış kaydı için tarayıcı depolaması gerekli. Depolamaya izin verip aynı kaydı yeniden kontrol edin.";
+
+}

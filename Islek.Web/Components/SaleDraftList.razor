@@ -1,0 +1,58 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject WorkspaceSession Session
+@inject SalePendingStore Store
+@using Microsoft.JSInterop
+
+<UiDialog Title="Sepetler" Description="Bu tarayıcıdaki bekleyen satış sepetleri" Busy="busy" Closed="Closed">
+    <div class="modal-body">
+        @if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="Load">Yeniden dene</button> }
+        @if (loading) { <p role="status">Sepetler yükleniyor…</p> }
+        else if (drafts.Count == 0 && error is null) { <p>Henüz saklanan sepet yok.</p> }
+        @foreach (var draft in drafts)
+        {
+            <article class="receipt-line draft-list-item" @key="draft.Id"><h3>@draft.Title</h3><p>@UpdatedAt(draft.UpdatedAt) · @LineCount(draft) satır · @(draft.Status == "Held" ? "Bekletildi" : "Taslak")</p>
+                <div class="heading-actions"><button class="button" disabled="@busy" @onclick="() => Opened.InvokeAsync(draft.Id)">Sepeti aç</button>
+                <button class="button secondary" disabled="@(busy || pending?.DraftId == draft.Id || pending?.Key == draft.Id)" @onclick="() => Remove(draft)">Sil</button></div>
+                @if (pending?.Key == draft.Id) { <p>Satış sonucu doğrulanmayı bekliyor.</p> }
+            </article>
+        }
+        <p class="muted small">Kullanıcı ve işletmene özel, bu tarayıcıda en fazla 20 sepet tutulur. Taslaklar stok ayırmaz ve cihazlar arasında eşitlenmez.</p>
+    </div><footer class="modal-footer"><button class="button secondary" @onclick="() => Closed.InvokeAsync()">Kapat</button><button class="button" disabled="@busy" @onclick="() => New.InvokeAsync()">Yeni boş satış</button></footer>
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<Guid> Opened { get; set; }
+    [Parameter] public EventCallback New { get; set; }
+    private IJSObjectReference? module;
+    private List<SaleDraftDocument> drafts = [];
+    private PendingSale? pending;
+    private bool busy, loading;
+    private string? error;
+    private static string UpdatedAt(string? value) => DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var date)
+        ? date.ToLocalTime().ToString("dd.MM.yyyy HH:mm", CultureInfo.GetCultureInfo("tr-TR")) : "—";
+    private static int LineCount(SaleDraftDocument draft) => draft.Content.TryGetProperty("lines", out var lines) ? lines.GetArrayLength() : 0;
+    protected override Task OnInitializedAsync() => Load();
+    private async Task Load()
+    {
+        loading = true; error = null;
+        try
+        {
+            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "/ui/js/sale-drafts.js");
+            pending = await Store.ReadAsync(Session.User!.UserId, TenantId);
+            drafts = await module.InvokeAsync<List<SaleDraftDocument>>("list", Session.User.UserId, TenantId);
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = ex.Message; drafts = []; }
+        finally { loading = false; }
+    }
+    private async Task Remove(SaleDraftDocument draft)
+    {
+        if (busy || module is null) return;
+        busy = true; error = null;
+        try { await module.InvokeVoidAsync("remove", Session.User!.UserId, TenantId, draft.Id, draft.Revision); await Load(); }
+        catch (JSException ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+    public async ValueTask DisposeAsync() { if (module is not null) await module.DisposeAsync(); }
+}

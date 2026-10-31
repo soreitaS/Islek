@@ -1,0 +1,20 @@
+@inherits InputBase<decimal?>
+<input @attributes="AdditionalAttributes" type="text" inputmode="decimal" class="@CssClass" value="@CurrentValueAsString" @onchange="Change" />
+@code {
+    [Parameter] public string? InitialText { get; set; }
+    private bool initialized;
+    protected override void OnParametersSet()
+    {
+        if (!initialized) { initialized = true; if (InitialText is not null) CurrentValueAsString = InitialText; }
+    }
+    private void Change(ChangeEventArgs args) => CurrentValueAsString = args.Value?.ToString();
+    protected override string? FormatValueAsString(decimal? value) => value?.ToString(CultureInfo.GetCultureInfo("tr-TR"));
+    protected override bool TryParseValueFromString(string? value, out decimal? result, [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? validationErrorMessage)
+    {
+        result = null; validationErrorMessage = null;
+        if (string.IsNullOrEmpty(value)) return true;
+        var text = value.Trim().Replace(',', '.');
+        if (!text.EndsWith('.') && decimal.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number)) { result = number; return true; }
+        validationErrorMessage = "Geçerli bir sayı girin."; return false;
+    }
+}
