@@ -1,0 +1,62 @@
+@page "/tenants"
+@inject WorkspaceSession Session
+@inject ApiClient Api
+@inject NavigationManager Navigation
+<PageTitle>İşletmelerim · İşlek</PageTitle>
+@if (Session.User is not { } user)
+{
+    <main id="main-content" class="chooser-main"><h1>Giriş gerekli</h1><p>İşletmelerinizi görmek için <a href="/ui/login">giriş yapın</a>.</p></main>
+}
+else
+{
+    <div class="chooser"><header class="chooser-top"><Brand /><div class="chooser-account"><button class="text-button" type="button" @onclick="() => showProfile = true"><span class="avatar" aria-hidden="true">@MainLayout.Initials(user.DisplayName)</span><span>Hesabım</span></button><button class="icon-button" type="button" disabled="@busy" @onclick="Logout" aria-label="Çıkış yap"><UiIcon Name="logout" /></button></div></header>
+        <main class="chooser-main" id="main-content"><p class="eyebrow">MERHABA, @user.DisplayName.Split(' ')[0]</p><h1>@(Session.Memberships.Count == 0 ? "İşine bir yer açalım." : "Bugün nerede çalışıyoruz?")</h1><p class="muted">@(Session.Memberships.Count == 0 ? "İşletmeni oluştur ya da işletme sahibinden seni ekibine eklemesini iste." : "Devam etmek istediğin işletmeyi seç. Her işletmenin çalışma alanı kendine özel.")</p>
+            @if (error is not null) { <p role="alert" class="form-error chooser-error">@error</p> }
+            @if (Session.Memberships.Count > 0)
+            {
+                <div class="tenant-grid">
+                    @foreach (var item in Session.Memberships)
+                    {
+                        <button class="tenant-card" type="button" disabled="@busy" @key="item.TenantId" @onclick="() => Select(item.TenantId)" aria-label="@($"İşletmeyi aç: {item.Name}")"><span class="icon-box"><UiIcon Name="shop" /></span><h2>@item.Name</h2><span class="tenant-card-foot"><span class="badge">@RoleName(item.Role)</span><UiIcon Name="arrow" /></span></button>
+                    }
+                    <button class="tenant-card new" type="button" @onclick="() => showNew = !showNew"><UiIcon Name="plus" /><span>Yeni işletme</span></button>
+                </div>
+            }
+            @if (Session.Memberships.Count == 0 || showNew)
+            {
+                <div class="onboarding-card"><div class="onboarding-copy"><UiIcon Name="shop" /><h2>İşletmen, tek bir yerde.</h2><p>Önce işletmene bir isim ver. Sonra ürünlerini ve carilerini ekleyerek çalışma alanını hazırlayabilirsin.</p><span class="badge"><UiIcon Name="check" /> İlk adımın hazır</span></div>
+                    <EditForm class="onboarding-form" Model="input" OnValidSubmit="Create"><DataAnnotationsValidator /><ValidationSummary /><div class="field"><label for="tenant-name">İşletme adı</label><InputText id="tenant-name" placeholder="Örn. Çınar İletişim" autocomplete="organization" @bind-Value="input.Name" /><small>Müşterilerinin seni tanıdığı işletme adını kullanabilirsin.</small></div><button class="button full" disabled="@busy" type="submit">İşletme oluştur<UiIcon Name="arrow" /></button></EditForm>
+                </div>
+            }
+            <p class="tenant-empty-copy">Bir ekibe katılacaksan Hesabım bölümündeki kullanıcı kodunu işletme sahibinle paylaşabilirsin.</p><button class="text-button" disabled="@busy" @onclick="Refresh"><UiIcon Name="refresh" /> İşletmelerimi yenile</button>
+        </main>
+    </div>
+    @if (showProfile)
+    {
+        <UiDialog Title="Hesabım" Description="Kullanıcı bilgilerin" Closed="() => showProfile = false"><div class="modal-body"><dl class="details-list"><div><dt>Ad soyad</dt><dd>@user.DisplayName</dd></div><div><dt>E-posta</dt><dd>@user.Email</dd></div></dl><div class="profile-code"><label>Kullanıcı kodun</label><code>@user.UserId</code><p>İşletme sahibinin seni ekibine ekleyebilmesi için bu kodu paylaşabilirsin.</p></div></div><footer class="modal-footer"><button class="button" @onclick="() => showProfile = false">Tamam</button></footer></UiDialog>
+    }
+}
+
+@code {
+    private readonly TenantInput input = new();
+    private bool busy, showNew, showProfile;
+    private string? error;
+    protected override async Task OnInitializedAsync() { if (Session.User is not null) await Refresh(); }
+    private async Task Logout() => await Run(async () => { await Session.LogoutAsync(); Navigation.NavigateTo("/ui/login"); });
+    private static string RoleName(string role) => role switch { "Owner" => "İşletme sahibi", "Cashier" => "Kasiyer", "Employee" => "Çalışan", _ => role };
+    private async Task Refresh() => await Run(Session.RefreshMembershipsAsync);
+    private async Task Select(Guid id) => await Run(async () => { await Session.SelectAsync(id); Navigation.NavigateTo("/ui/products"); });
+    private async Task Create() => await Run(async () =>
+    {
+        var membership = await Api.PostAsync<MembershipInfo>("api/v1/tenants", new { name = input.Name.Trim() });
+        await Session.SelectAsync(membership.TenantId);
+        Navigation.NavigateTo("/ui/products");
+    });
+    private async Task Run(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true; error = null;
+        try { await action(); } catch (ApiException ex) { error = ex.Message; } finally { busy = false; }
+    }
+    private sealed class TenantInput { [Required(ErrorMessage = "İşletme adı gereklidir."), StringLength(200)] public string Name { get; set; } = ""; }
+}

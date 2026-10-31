@@ -1,0 +1,19 @@
+/* The design system is /assets/app.css, shared with the existing UI.
+   Only Blazor-specific element adapters belong here. */
+.auth-tabs a{border:0;background:none;padding:9px;border-radius:7px;font-size:12px;color:#7c867c;font-weight:600;text-align:center;text-decoration:none}
+.auth-tabs a.active{background:white;color:var(--green);box-shadow:0 1px 4px #1b35240c}
+.blazor-form-fields{border:0;padding:0;margin:0;min-width:0}
+.validation-errors{padding:11px 13px 11px 30px;background:#fcefed;border:1px solid #f0d8d4;border-radius:8px;color:#963f38;font-size:12px;margin:0 0 17px}
+.field .invalid{border-color:var(--red)!important}
+.catalog-pagination-note{margin-top:16px}
+.chooser-main .onboarding-card{margin-top:24px}
+.loading-state{padding:35px;text-align:center;color:var(--muted)}
+#blazor-error-ui{display:none;position:fixed;bottom:0;left:0;right:0;background:#fcefed;color:#963f38;padding:20px;border-top:1px solid #f0d8d4;z-index:1000}
+.mobile-overlay{display:none}
+@media(max-width:700px){.data-table .product-details{font-size:0;gap:0;min-width:24px;min-height:35px;justify-content:center}.data-table .product-details .icon{width:17px;height:17px}}
+
+#main-content h1[tabindex="-1"]:focus,#auth-title[tabindex="-1"]:focus{outline:none}
+
+.csv-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0}.csv-actions>.form-error{flex-basis:100%;margin-bottom:0}
+
+@media(max-width:700px){.data-table .party-details{font-size:0;gap:0;min-width:24px;min-height:35px;justify-content:center}.data-table .party-details .icon{width:17px;height:17px}}

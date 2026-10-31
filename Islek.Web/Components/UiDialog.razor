@@ -1,0 +1,30 @@
+@implements IAsyncDisposable
+@inject Microsoft.JSInterop.IJSRuntime JS
+@using Microsoft.JSInterop
+<dialog @ref="element" class="@Class" data-kind="@Kind" aria-labelledby="modal-title" @oncancel="Close" @oncancel:preventDefault>
+    <header class="modal-header"><div><h2 id="modal-title">@Title</h2><p>@Description</p></div><button class="icon-button" type="button" disabled="@Busy" @onclick="Close" aria-label="Pencereyi kapat"><UiIcon Name="close" /></button></header>
+    @ChildContent
+</dialog>
+@code {
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public string Description { get; set; } = "";
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public string? Kind { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    private ElementReference element;
+    private IJSObjectReference? module;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "/ui/js/ui.js");
+        await module.InvokeVoidAsync("openDialog", element);
+    }
+    public async Task Close()
+    {
+        if (Busy) return;
+        await Closed.InvokeAsync();
+    }
+    public async ValueTask DisposeAsync() { if (module is not null) await module.DisposeAsync(); }
+}

@@ -1,0 +1,23 @@
+<div class="auth-layout">
+    <aside class="auth-story" aria-label="İşlek hakkında">
+        <Brand />
+        <div class="story-copy">
+            <p class="eyebrow">KÜÇÜK İŞLETMELERE, BÜYÜK KOLAYLIK.</p><h1>Günün yoğun.<br /><span>İşin kolay.</span></h1>
+            <p>Ürünlerini, müşterilerini ve ekibini tek yerde toparla. İşine daha çok zaman ayır.</p>
+            <div class="story-art" aria-hidden="true"><div class="art-orbit"></div><div class="art-card"><span class="art-icon"><UiIcon Name="box" /></span><span><strong>Ürünlerin düzenli.</strong><small>Her kart, elinin altında.</small></span></div><div class="art-card second"><span class="art-icon"><UiIcon Name="contacts" /></span><span><strong>İlişkilerin güçlü.</strong><small>Carilerin bir arada.</small></span></div><div class="art-check"><UiIcon Name="check" /></div></div>
+        </div>
+        <div class="story-foot"><UiIcon Name="shield" /> İşletmene özel, sana ait bir çalışma alanı.</div>
+    </aside>
+    <main class="auth-main" id="main-content"><section class="auth-card" aria-labelledby="auth-title">
+        <div class="mobile-brand"><Brand /></div><p class="eyebrow">İŞİNİN YANINDA.</p>
+        <h2 id="auth-title">@if (Register) { <span>İşin için yeni<br />bir başlangıç.</span> } else { <span>Yeniden merhaba.</span> }</h2>
+        <p class="auth-description">@(Register ? "Hesabını oluştur, işletmeni birkaç adımda hazırlayalım." : "Hesabına giriş yap, işine kaldığın yerden devam et.")</p>
+        <nav class="auth-tabs" aria-label="Hesap işlemi"><a class="@(!Register ? "active" : "")" href="/ui/login">Giriş yap</a><a class="@(Register ? "active" : "")" href="/ui/register">Hesap oluştur</a></nav>
+        @ChildContent
+        <p class="auth-foot">Daha düzenli bir iş günü burada başlar.</p>
+    </section></main>
+</div>
+@code {
+    [Parameter] public bool Register { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="Islek.Web/Islek.Web.csproj" />
   <Project Path="İşlek.Api/İşlek.Api.csproj" />
   <Project Path="Islek.Domain/Islek.Domain.csproj" />
   <Project Path="Islek.Tests/Islek.Tests.csproj" />

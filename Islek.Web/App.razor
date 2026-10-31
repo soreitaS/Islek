@@ -1,0 +1,33 @@
+@inject WorkspaceSession Session
+
+@if (loading)
+{
+    <main class="boot-screen"><p role="status">İşlek açılıyor…</p></main>
+}
+else if (error is not null)
+{
+    <main class="boot-screen"><h1>Bağlantı kurulamadı</h1><p role="alert">@error</p><button class="button" @onclick="Initialize">Tekrar dene</button></main>
+}
+else
+{
+    <Router AppAssembly="typeof(App).Assembly">
+        <Found Context="routeData">
+            <RouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)" />
+            <FocusOnNavigate RouteData="routeData" Selector="#main-content h1, #auth-title" />
+        </Found>
+        <NotFound><LayoutView Layout="typeof(MainLayout)"><h1>Sayfa bulunamadı</h1><a href="/ui/">Başlangıca dön</a></LayoutView></NotFound>
+    </Router>
+}
+
+@code {
+    private bool loading = true;
+    private string? error;
+    protected override Task OnInitializedAsync() => Initialize();
+    private async Task Initialize()
+    {
+        loading = true; error = null;
+        try { await Session.InitializeAsync(); }
+        catch (ApiException ex) { error = ex.Message; }
+        finally { loading = false; }
+    }
+}

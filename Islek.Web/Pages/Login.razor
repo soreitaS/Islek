@@ -1,0 +1,31 @@
+@page "/login"
+@inject WorkspaceSession Session
+@inject NavigationManager Navigation
+<PageTitle>Giriş · İşlek</PageTitle>
+<AuthFrame>
+    @if (Session.User is not null) { <a class="button full" href="/ui/tenants">İşletmelerime git<UiIcon Name="arrow" /></a> }
+    else
+    {
+        <EditForm Model="input" OnValidSubmit="Submit">
+            <DataAnnotationsValidator /><ValidationSummary />
+            @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+            <div class="field"><label for="email">E-posta adresi</label><div class="input-icon"><UiIcon Name="mail" /><InputText id="email" type="email" autocomplete="username" placeholder="ornek@isletmeniz.com" @bind-Value="input.Email" /></div></div>
+            <div class="field"><label for="password">Parola</label><div class="input-icon"><UiIcon Name="lock" /><InputText id="password" name="password" type="@(showPassword ? "text" : "password")" autocomplete="current-password" placeholder="Parolanızı girin" @bind-Value="input.Password" /><button class="reveal" type="button" @onclick="() => showPassword = !showPassword" aria-label="@(showPassword ? "Parolayı gizle" : "Parolayı göster")" aria-pressed="@showPassword"><UiIcon Name="eye" /></button></div></div>
+            <button class="button full" type="submit" disabled="@busy">@(busy ? "Giriş yapılıyor…" : "Giriş yap")<UiIcon Name="arrow" /></button>
+        </EditForm>
+    }
+</AuthFrame>
+
+@code {
+    private readonly LoginInput input = new();
+    private bool busy, showPassword;
+    private string? error;
+    private async Task Submit()
+    {
+        if (busy) return;
+        busy = true; error = null;
+        try { await Session.LoginAsync(input); input.Password = ""; Navigation.NavigateTo("/ui/tenants"); }
+        catch (ApiException ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+}

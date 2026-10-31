@@ -1,0 +1,43 @@
+@page "/register"
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject NavigationManager Navigation
+<PageTitle>Kayıt · İşlek</PageTitle>
+<AuthFrame Register="true">
+    @if (registered)
+    {
+        <p class="form-notice" role="status">Hesabınız oluşturuldu. E-posta ve parolanızla giriş yapabilirsiniz.</p><a class="button full" href="/ui/login">Giriş yap<UiIcon Name="arrow" /></a>
+    }
+    else if (Session.User is not null) { <a class="button full" href="/ui/tenants">İşletmelerime git<UiIcon Name="arrow" /></a> }
+    else
+    {
+        <EditForm Model="input" OnValidSubmit="Submit">
+            <DataAnnotationsValidator /><ValidationSummary />
+            @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+            <div class="field"><label for="display-name">Adınız soyadınız</label><div class="input-icon"><UiIcon Name="person" /><InputText id="display-name" autocomplete="name" placeholder="Adınız soyadınız" @bind-Value="input.DisplayName" /></div></div>
+            <div class="field"><label for="register-email">E-posta adresi</label><div class="input-icon"><UiIcon Name="mail" /><InputText id="register-email" type="email" autocomplete="username" placeholder="ornek@isletmeniz.com" @bind-Value="input.Email" /></div></div>
+            <div class="field"><label for="register-password">Parola</label><div class="input-icon"><UiIcon Name="lock" /><InputText id="register-password" name="password" type="@(showPassword ? "text" : "password")" autocomplete="new-password" placeholder="Güçlü bir parola belirleyin" aria-describedby="password-hint" @bind-Value="input.Password" /><button class="reveal" type="button" @onclick="() => showPassword = !showPassword" aria-label="@(showPassword ? "Parolayı gizle" : "Parolayı göster")" aria-pressed="@showPassword"><UiIcon Name="eye" /></button></div><small id="password-hint">En az 12 karakter; büyük harf, küçük harf ve rakam.</small></div>
+            <button class="button full" type="submit" disabled="@busy">@(busy ? "Kaydediliyor…" : "Hesabımı oluştur")<UiIcon Name="arrow" /></button>
+        </EditForm>
+    }
+</AuthFrame>
+
+@code {
+    private readonly RegisterInput input = new();
+    private bool busy, registered, showPassword;
+    private string? error;
+    private async Task Submit()
+    {
+        if (busy) return;
+        busy = true; error = null;
+        try { await Api.PostAsync<UserInfo>("api/v1/auth/register", input); registered = true; input.Password = ""; }
+        catch (ApiException ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+    private sealed class RegisterInput
+    {
+        [Required(ErrorMessage = "Ad soyad gereklidir."), StringLength(200)] public string DisplayName { get; set; } = "";
+        [Required, EmailAddress, StringLength(256)] public string Email { get; set; } = "";
+        [Required, StringLength(128, MinimumLength = 12, ErrorMessage = "Parola 12–128 karakter olmalıdır.")] public string Password { get; set; } = "";
+    }
+}

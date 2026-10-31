@@ -1,0 +1,10 @@
+@page "/"
+@inject WorkspaceSession Session
+@inject NavigationManager Navigation
+
+<PageTitle>İşlek</PageTitle>
+<p role="status">Çalışma alanınız açılıyor…</p>
+
+@code {
+    protected override void OnInitialized() => Navigation.NavigateTo(Session.User is null ? "/ui/login" : "/ui/tenants", replace: true);
+}
