@@ -1,0 +1,46 @@
+@implements IDisposable
+@inject ApiClient Api
+<UiDialog Title="Stok uyarıları" Description="Azalan ve tükenen ürünler" Class="statement-modal" Closed="Closed">
+    <div class="modal-body">
+        <EditForm Model="selection" OnValidSubmit="Apply"><fieldset class="blazor-form-fields statement-filter" disabled="@busy"><legend class="sr-only">Stok uyarısı filtresi</legend><div class="field"><label for="alerts-filter">Stok durumu</label><InputSelect id="alerts-filter" @bind-Value="selection.Filter"><option value="All">Tüm uyarılar</option><option value="Low">Azalan stoklar</option><option value="OutOfStock">Stoğu tükenenler</option></InputSelect></div><button class="button" type="submit">Göster</button></fieldset></EditForm>
+        @if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="() => Load(offset)">Yeniden dene</button> }
+        @if (busy) { <p role="status">Stok uyarıları yükleniyor…</p> }
+        else if (result is { } alerts)
+        {
+            <p class="muted small">İşletme genelinde @alerts.LowCount ürün azalıyor, @alerts.OutOfStockCount ürün tükendi. Liste tüm aktif stok ürünlerini kapsar.</p>
+            @if (alerts.Entries.Count == 0) { <div class="empty-state inline"><h3>Bu grupta stok uyarısı yok.</h3><p>Stok miktarları ve minimum seviyeler değiştikçe liste güncellenir.</p></div> }
+            else
+            {
+                <div class="table-wrap" tabindex="0" role="region" aria-label="Stok uyarıları tablosu"><table class="data-table stock-alert-table"><thead><tr><th>Ürün</th><th>Durum</th><th class="align-right">Mevcut / minimum</th><th><span class="sr-only">İşlem</span></th></tr></thead><tbody>@foreach (var item in alerts.Entries) { <tr><td><strong>@item.Name</strong><small class="receipt-supplier">@item.Sku · @item.Unit</small></td><td><span class="stock-badge @(item.Status == "Low" ? "stock-low" : "stock-out")">@(item.Status == "Low" ? "Stok azalıyor" : "Stok tükendi")</span></td><td class="price-cell">@Quantity(item.StockQuantity) / @(item.MinimumStockQuantity is { } minimum ? Quantity(minimum) : "—")</td><td><button class="text-button" @onclick="() => ProductSelected.InvokeAsync(item.ProductId)" aria-label="@($"{item.Sku} stok ayrıntıları")">Detay<UiIcon Name="arrow" /></button></td></tr> }</tbody></table></div>
+            }
+            <div class="statement-pagination"><span>@alerts.TotalCount ürün · @(alerts.Entries.Count == 0 ? 0 : alerts.Offset + 1)–@(alerts.Offset + alerts.Entries.Count) gösteriliyor</span><div><button class="button secondary compact" disabled="@(offset == 0)" @onclick="() => Load(Math.Max(0, offset - 50))">Önceki</button><button class="button secondary compact" disabled="@(!alerts.HasMore)" @onclick="() => Load(offset + 50)">Sonraki</button></div></div>
+        }
+    </div><footer class="modal-footer"><button class="button" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public string InitialFilter { get; set; } = "All";
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<Guid> ProductSelected { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly Selection selection = new();
+    private string appliedFilter = "All";
+    private StockAlertsInfo? result;
+    private bool busy;
+    private int offset;
+    private string? error;
+    private sealed class Selection { public string Filter { get; set; } = "All"; }
+    private static string Quantity(decimal value) => value.ToString("#,0.####", CultureInfo.GetCultureInfo("tr-TR"));
+    protected override async Task OnInitializedAsync() { selection.Filter = InitialFilter; await Apply(); }
+    private async Task Apply() { appliedFilter = selection.Filter; offset = 0; await Load(0); }
+    private async Task Load(int nextOffset)
+    {
+        if (busy) return;
+        busy = true; error = null; result = null;
+        try { result = await Api.GetAsync<StockAlertsInfo>($"api/v1/tenants/{TenantId}/products/stock-alerts?filter={Uri.EscapeDataString(appliedFilter)}&offset={nextOffset}&limit=50", lifetime.Token); offset = nextOffset; }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { busy = false; }
+    }
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
+}

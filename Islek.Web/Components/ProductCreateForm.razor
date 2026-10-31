@@ -1,0 +1,49 @@
+@inject ApiClient Api
+<UiDialog Title="Yeni ürün" Description="Ürün veya hizmet bilgilerini ekle." Busy="busy" Closed="Closed">
+    <EditForm Model="input" OnValidSubmit="Submit">
+        <fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">Ürün bilgileri</legend>
+        <div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+            @if (error is not null) { <p role="alert" class="form-error">@error</p> }
+            <div class="field"><label for="product-name">Ürün adı</label><InputText id="product-name" autofocus placeholder="Örn. iPhone 15 silikon kılıf" @bind-Value="input.Name" /></div>
+            <div class="form-row"><div class="field"><label for="product-sku">Ürün kodu</label><InputText id="product-sku" placeholder="Örn. KILIF-001" @bind-Value="input.Sku" /></div><div class="field"><label for="product-barcode">Barkod <span class="required-note">(isteğe bağlı)</span></label><InputText id="product-barcode" placeholder="Barkod numarası" @bind-Value="input.Barcode" /></div></div>
+            <div class="form-row"><div class="field"><label for="product-category">Kategori (isteğe bağlı)</label><InputText id="product-category" @bind-Value="input.Category" /></div><div class="field"><label for="product-brand">Marka (isteğe bağlı)</label><InputText id="product-brand" @bind-Value="input.Brand" /></div></div>
+            <div class="form-row"><div class="field"><label for="product-kind">Kart türü</label><InputSelect id="product-kind" @bind-Value="input.Kind"><option value="Stock">Ürün</option><option value="Service">Hizmet</option></InputSelect></div><div class="field"><label for="product-unit">Birim</label><InputSelect id="product-unit" @bind-Value="input.Unit"><option>Adet</option><option>Paket</option><option>Kg</option><option>Litre</option><option>Metre</option></InputSelect></div></div>
+            <div class="form-row"><div class="field"><label for="product-price">Birim fiyat (₺)</label><InputNumber id="product-price" @bind-Value="input.UnitPrice" step="0.0001" min="0" /></div><div class="field"><label for="product-tax">KDV oranı (%)</label><InputNumber id="product-tax" @bind-Value="input.TaxRate" step="0.0001" min="0" max="100" /></div></div>
+            @if (input.Kind == "Stock")
+            {
+                <fieldset class="receipt-line"><legend>Başlangıç stoğu (isteğe bağlı)</legend><p class="muted small">Elinizde mevcut olan ürünleri girin. Tedarikçi borcu oluşmaz; sonraki alışları Mal girişleri üzerinden kaydedin.</p><div class="field"><label for="product-initial">Başlangıç stok miktarı</label><InputNumber id="product-initial" @bind-Value="input.InitialStockQuantity" min="0" step="0.0001" /><small>Seçtiğiniz birim cinsinden miktarı girin.</small></div>
+                    @if (input.InitialStockQuantity > 0)
+                    {
+                        <div class="field"><label for="product-cost">KDV hariç birim maliyet (₺)</label><InputNumber id="product-cost" @bind-Value="input.InitialUnitCost" required min="0" step="0.0001" /><small>Satış fiyatından farklıdır. Bedelsiz ürün için 0 girin.</small></div><div class="field"><label for="product-stock-date">Başlangıç stok tarihi</label><InputDate id="product-stock-date" @bind-Value="input.InitialStockDate" required min="2000-01-01" max="2100-12-31" /></div>
+                    }
+                </fieldset>
+                <div class="field"><label for="product-minimum">Minimum stok seviyesi (isteğe bağlı)</label><InputNumber id="product-minimum" @bind-Value="input.MinimumStockQuantity" min="0" step="0.0001" /><small>Bu miktarın altına inince uyarı gösterilir. Boş bırakırsanız yalnız tükenen stok bildirilir.</small></div>
+            }
+            <div class="field"><span class="field-label" id="price-mode-label">Girdiğin fiyata KDV dahil mi?</span><InputRadioGroup @bind-Value="input.PriceMode"><div class="option-group" role="group" aria-labelledby="price-mode-label"><label><InputRadio TValue="string" Value='@("TaxInclusive")' />KDV dahil</label><label><InputRadio TValue="string" Value='@("TaxExclusive")' />KDV hariç</label></div></InputRadioGroup></div>
+        </div>
+        <footer class="modal-footer"><span class="modal-footer-note">İşletmene özel kaydedilir.</span><button class="button secondary" type="button" @onclick="() => Closed.InvokeAsync()">Vazgeç</button><button class="button" type="submit">@(busy ? "Kaydediliyor…" : "Ürünü kaydet")</button></footer></fieldset>
+    </EditForm>
+</UiDialog>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback Saved { get; set; }
+    private readonly CreateProductInput input = new();
+    private bool busy;
+    private string? error;
+    private async Task Submit()
+    {
+        if (busy) return;
+        busy = true; error = null;
+        try
+        {
+            if (input.Kind == "Stock" && input.InitialStockQuantity > 0 && (input.InitialUnitCost is null || input.InitialStockDate is null))
+            { error = "Başlangıç stoğu için birim maliyet ve tarih gereklidir."; return; }
+            await Api.PostAsync<ProductInfo>($"api/v1/tenants/{TenantId}/products", input.ToRequest());
+            await Saved.InvokeAsync();
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+}

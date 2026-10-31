@@ -1,0 +1,120 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject StockCountPendingStore Store
+@using Microsoft.JSInterop
+@using System.Net
+
+@if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p></div> }
+@if (loading) { <div class="modal-body"><p role="status">Sayım bilgileri yükleniyor…</p></div> }
+else if (result is { } receipt)
+{
+    <div class="modal-body"><p class="form-notice" role="status">@receipt.Number · Stok sayımı kaydedildi.</p><dl class="details-list"><div><dt>Ürün</dt><dd>@receipt.Sku · @receipt.Name</dd></div><div><dt>Önceki stok</dt><dd>@Quantity(receipt.SystemQuantity)</dd></div><div><dt>Sayılan stok</dt><dd>@Quantity(receipt.CountedQuantity) @receipt.Unit</dd></div><div><dt>Fark</dt><dd>@Quantity(receipt.Difference)</dd></div><div><dt>Sayım tarihi</dt><dd>@receipt.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Neden</dt><dd>@receipt.Reason</dd></div><div><dt>Kaydeden</dt><dd>@receipt.CreatedByName</dd></div></dl></div>
+    <footer class="modal-footer"><button class="button" disabled="@busy" @onclick="() => Back.InvokeAsync()">Ürün detayına dön</button></footer>
+}
+else if (pending is { } previous)
+{
+    <div class="modal-body"><p class="form-notice">Önceki sayımın sonucu henüz doğrulanmadı. Aynı isteği kontrol etmek ikinci bir sayım oluşturmaz.</p><dl class="details-list"><div><dt>Kontrol bekleyen ürün</dt><dd>@(previous.Sku ?? previous.ProductId.ToString()) · @previous.Name</dd></div><div><dt>Sistemdeki stok</dt><dd>@Quantity(previous.Payload.ExpectedQuantity)</dd></div><div><dt>Sayılan miktar</dt><dd>@Quantity(previous.Payload.CountedQuantity)</dd></div><div><dt>Sayım tarihi</dt><dd>@previous.Payload.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Neden</dt><dd>@previous.Payload.Reason</dd></div></dl>
+        @if (previous.ProductId != ProductId) { <p class="muted small">Başka bir ürün için sayım başlatmadan önce bu ürünün bekleyen kaydını kontrol edin.</p> }
+    </div><footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Back.InvokeAsync()">Kapat</button><button class="button" disabled="@busy" @onclick="Retry">@(busy ? "Kontrol ediliyor…" : "Kaydı kontrol et / tekrar dene")</button></footer>
+}
+else if (needsReview || state is null)
+{
+    <div class="modal-body"><button class="button secondary" disabled="@busy" @onclick="Initialize">Güncel stoğu yükle</button><p class="muted small">Güncel stok üzerinden miktar, tarih ve açıklamayı yeniden kontrol edin.</p></div><footer class="modal-footer"><button class="button secondary" @onclick="() => Back.InvokeAsync()">Vazgeç</button></footer>
+}
+else
+{
+    <EditForm Model="input" OnValidSubmit="Submit" @key="input"><fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">Stok sayımı bilgileri</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+        <p>Sistemdeki stok: <strong>@Quantity(state.SystemQuantity) @state.Unit</strong></p>
+        <div class="field"><label for="count-quantity">Sayılan miktar</label><InputNumber id="count-quantity" @bind-Value="input.CountedQuantity" min="0" max="1000000" step="0.0001" autofocus /><small>Rafta saydığınız toplam miktarı girin. Sıfır girerek stok tükenmesini kaydedebilirsiniz.</small></div>
+        <div class="field"><label for="count-date">Sayım tarihi</label><InputDate id="count-date" @bind-Value="input.OperationDate" min="@state.MinimumDate.ToString("yyyy-MM-dd")" max="2100-12-31" /><small>Ürünün son stok işleminden önce bir tarih seçilemez.</small></div>
+        <div class="field"><label for="count-reason">Sayım / düzeltme nedeni</label><InputText id="count-reason" @bind-Value="input.Reason" maxlength="500" placeholder="Örn. Kırık ürün, eksik sayım, fazla ürün" /></div>
+        @if (state.RequiresUnitCost && input.CountedQuantity > 0)
+        {
+            <div class="field"><label for="count-cost">KDV hariç birim maliyet (₺)</label><InputNumber id="count-cost" @bind-Value="input.InitialUnitCost" min="0" max="1000000000" step="0.0001" /><small>Stok sıfırken pozitif sayım için gereklidir. Bedelsiz ürün için 0 girin.</small></div>
+        }
+        else if (!state.RequiresUnitCost) { <p class="muted small">Eksik veya fazla stok, mevcut ortalama stok maliyetiyle hesaplanır.</p> }
+        <div class="receipt-preview" role="status">Fark: @Quantity((input.CountedQuantity ?? state.SystemQuantity) - state.SystemQuantity) · Kayıt sonrası stok: @Quantity(input.CountedQuantity ?? state.SystemQuantity) @state.Unit</div>
+        <p class="muted small">Sayım stok hareketi oluşturur. Cari borç veya ödeme oluşturmaz. Stok değişmişse yeniden kontrol etmeniz istenir. Kesinleşen sayım değiştirilemez/silinemez.</p>
+    </div><footer class="modal-footer"><span class="modal-footer-note">İşletmene özel kaydedilir.</span><button class="button secondary" type="button" @onclick="() => Back.InvokeAsync()">Vazgeç</button><button class="button" type="submit">@(busy ? "Kaydediliyor…" : "Sayımı kaydet")</button></footer></fieldset></EditForm>
+}
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid ProductId { get; set; }
+    [Parameter] public EventCallback<StockCountResult> Saved { get; set; }
+    [Parameter] public EventCallback Back { get; set; }
+    [Parameter] public EventCallback<bool> BusyChanged { get; set; }
+    private Guid userId;
+    private StockCountState? state;
+    private StockCountInput input = new();
+    private PendingStockCount? pending;
+    private StockCountResult? result;
+    private bool loading, busy, needsReview, disposed;
+    private string? error;
+    private static string Quantity(decimal value) => value.ToString("#,0.####", CultureInfo.GetCultureInfo("tr-TR"));
+    protected override async Task OnInitializedAsync() { userId = Session.User!.UserId; await Initialize(); }
+    private async Task Initialize()
+    {
+        if (busy || loading) return;
+        loading = true; error = null; state = null;
+        try
+        {
+            pending = await Store.ReadAsync(userId, TenantId);
+            if (pending is not null) return;
+            state = await Api.GetAsync<StockCountState>($"api/v1/tenants/{TenantId}/products/{ProductId}/stock-counts/state");
+            var today = await Store.TodayAsync();
+            input = new() { CountedQuantity = state.SystemQuantity, OperationDate = today < state.MinimumDate ? state.MinimumDate : today, MinimumDate = state.MinimumDate, RequiresUnitCost = state.RequiresUnitCost };
+            needsReview = false;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { state = null; error = StorageMessage(ex); }
+        finally { loading = false; }
+    }
+    private async Task Submit()
+    {
+        if (busy || loading || needsReview || state is null) return;
+        busy = true; error = null; await BusyChanged.InvokeAsync(true);
+        try
+        {
+            var request = new StockCountRequest(state.SystemQuantity, state.ExpectedRevision, input.CountedQuantity!.Value, input.OperationDate!.Value, input.Reason.Trim(), state.RequiresUnitCost && input.CountedQuantity > 0 ? input.InitialUnitCost : null);
+            pending = await Store.ReserveAsync(userId, TenantId, new(Guid.NewGuid(), ProductId, state.Sku, state.Name, request));
+            // If a previous request already occupies the shared slot, show it for explicit review.
+            if (pending.ProductId != ProductId || pending.Payload != request) return;
+            await SendPending();
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; if (!disposed) await BusyChanged.InvokeAsync(false); }
+    }
+    private async Task Retry()
+    {
+        if (busy || pending is null) return;
+        busy = true; error = null; await BusyChanged.InvokeAsync(true);
+        try { await SendPending(); }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; if (!disposed) await BusyChanged.InvokeAsync(false); }
+    }
+    private async Task SendPending()
+    {
+        var draft = pending!;
+        try
+        {
+            var posted = await Api.PostWithKeyAsync<StockCountResult>($"api/v1/tenants/{TenantId}/products/{draft.ProductId}/stock-counts", draft.Payload, draft.Key);
+            await Store.ClearAsync(userId, TenantId, draft);
+            pending = null; result = posted;
+            if (!disposed) await Saved.InvokeAsync(posted);
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Message;
+            if (ex.Code == "stock_changed" || ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound)
+            {
+                await Store.ClearAsync(userId, TenantId, draft);
+                pending = null; needsReview = true; state = null;
+            }
+            else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Sayımın sonucu doğrulanamadı. Yeni sayım oluşturmayın; aynı kaydı kontrol edin.";
+        }
+    }
+    public void Dispose() => disposed = true;
+    private static string StorageMessage(Exception ex) => ex is InvalidOperationException ? ex.Message : "Güvenli sayım kaydı için tarayıcı oturum depolaması gerekli. Depolamaya izin verip yeniden deneyin; bekleyen kayıt silinmedi.";
+}

@@ -56,6 +56,7 @@ else
     private async Task Navigate(string page)
     {
         CloseMenu();
+        if (page is "products") { Navigation.NavigateTo($"/ui/{page}"); return; }
         if (Session.User is null || Session.Tenant is null) return;
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/ui/js/ui.js");
         await module.InvokeVoidAsync("openLegacy", page, Session.User.UserId, Session.Tenant.TenantId);

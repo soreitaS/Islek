@@ -10,4 +10,5 @@ builder.RootComponents.Add<HeadOutlet>("head::after");
 builder.Services.AddScoped(_ => new HttpClient { BaseAddress = new Uri(new Uri(builder.HostEnvironment.BaseAddress), "/") });
 builder.Services.AddScoped<ApiClient>();
 builder.Services.AddScoped<WorkspaceSession>();
+builder.Services.AddScoped<StockCountPendingStore>();
 await builder.Build().RunAsync();

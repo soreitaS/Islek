@@ -1,0 +1,68 @@
+@implements IDisposable
+@inject ApiClient Api
+<div class="modal-body">
+    <EditForm Model="dates" OnValidSubmit="Apply">
+        <fieldset class="blazor-form-fields statement-filter" disabled="@busy"><legend class="sr-only">Stok hareketi tarihleri</legend><div class="field"><label for="stock-from">Başlangıç tarihi</label><InputDate id="stock-from" @bind-Value="dates.From" /></div><div class="field"><label for="stock-to">Bitiş tarihi</label><InputDate id="stock-to" @bind-Value="dates.To" /></div><button class="button secondary" type="submit">Uygula</button><button class="text-button" type="button" @onclick="Clear">Tarihleri temizle</button></fieldset>
+    </EditForm>
+    @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+    @if (busy) { <p role="status">Stok hareketleri yükleniyor…</p> }
+    else if (history is { } result)
+    {
+        <div class="statement-totals stock-totals"><div><span>Dönem başı</span><strong>@Quantity(result.OpeningQuantity)</strong></div><div><span>Giriş</span><strong>@Quantity(result.IncomingTotal)</strong></div><div><span>Çıkış</span><strong>@Quantity(result.OutgoingTotal)</strong></div><div><span>Dönem sonu</span><strong>@Quantity(result.ClosingQuantity)</strong></div></div>
+        <p class="muted small">Güncel stok: @Quantity(result.CurrentQuantity) @result.Unit · Bu sayfa başı: @Quantity(result.PageOpeningQuantity)</p>
+        @if (result.Entries.Count == 0) { <p>Seçilen dönemde stok hareketi yok.</p> }
+        else
+        {
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Stok hareketleri tablosu"><table class="data-table statement-table stock-table"><thead><tr><th>Tarih</th><th>İşlem / belge / cari</th><th class="align-right">Giriş</th><th class="align-right">Çıkış</th><th class="align-right">Kalan stok</th></tr></thead><tbody>
+                @foreach (var entry in result.Entries)
+                {
+                    <tr><td>@entry.OperationDate.ToString("dd.MM.yyyy")</td><td><strong>@TypeName(entry.Type) · @entry.DocumentNumber</strong>@if (entry.PartyName is not null) { <small class="receipt-supplier">@entry.PartyName</small> }@if (entry.RecordedBy is not null) { <small class="receipt-supplier">Kaydeden: @entry.RecordedBy</small> }@if (entry.Reference is not null) { <small class="receipt-supplier">@entry.Reference</small> }@if (entry.RelatedSaleNumber is not null) { <small class="receipt-supplier">Satış: @entry.RelatedSaleNumber</small> }</td><td class="price-cell">@(entry.Incoming == 0 ? "—" : Quantity(entry.Incoming))</td><td class="price-cell">@(entry.Outgoing == 0 ? "—" : Quantity(entry.Outgoing))</td><td class="price-cell">@Quantity(entry.Balance)</td></tr>
+                }
+            </tbody></table></div>
+        }
+        <div class="statement-pagination"><span>@result.TotalCount hareket · @result.Unit</span><div><button class="button secondary compact" disabled="@(offset == 0)" @onclick="() => Load(Math.Max(0, offset - 50))">Önceki</button><button class="button secondary compact" disabled="@(!result.HasMore)" @onclick="() => Load(offset + 50)">Sonraki</button></div></div>
+    }
+    else if (!busy) { <button class="button secondary compact" @onclick="() => Load(offset)">Tekrar dene</button> }
+</div>
+<footer class="modal-footer">@if (CanCount) { <button class="button" @onclick="() => CountRequested.InvokeAsync()"><UiIcon Name="plus" />Stok sayımı</button> }<button class="button secondary" @onclick="() => Back.InvokeAsync()">Ürün detayına dön</button></footer>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid ProductId { get; set; }
+    [Parameter] public EventCallback Back { get; set; }
+    [Parameter] public bool CanCount { get; set; }
+    [Parameter] public EventCallback CountRequested { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly DateFilter dates = new();
+    private DateOnly? appliedFrom, appliedTo;
+    private StockHistoryInfo? history;
+    private bool busy;
+    private int offset;
+    private string? error;
+    private sealed class DateFilter { public DateOnly? From { get; set; } public DateOnly? To { get; set; } }
+    protected override Task OnInitializedAsync() => Load(0);
+    private static string Quantity(decimal value) => value.ToString("#,0.####", CultureInfo.GetCultureInfo("tr-TR"));
+    private static string TypeName(string type) => type switch { "GoodsReceipt" => "Mal girişi", "Sale" => "Satış", "SaleReturn" => "Satış iadesi", "StockCount" => "Stok sayımı / Başlangıç stoğu", "PurchaseReturn" => "Alış iadesi", _ => type };
+    private async Task Apply()
+    {
+        if (dates.From > dates.To) { error = "Başlangıç tarihi bitiş tarihinden sonra olamaz."; return; }
+        appliedFrom = dates.From; appliedTo = dates.To; await Load(0);
+    }
+    private async Task Clear() { dates.From = dates.To = null; appliedFrom = appliedTo = null; await Load(0); }
+    private async Task Load(int nextOffset)
+    {
+        if (busy) return;
+        busy = true; error = null; history = null;
+        try
+        {
+            var query = $"offset={nextOffset}&limit=50";
+            if (appliedFrom is { } from) query += $"&from={from:yyyy-MM-dd}";
+            if (appliedTo is { } to) query += $"&to={to:yyyy-MM-dd}";
+            history = await Api.GetAsync<StockHistoryInfo>($"api/v1/tenants/{TenantId}/products/{ProductId}/stock-movements?{query}", lifetime.Token);
+            offset = nextOffset;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { busy = false; }
+    }
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
+}

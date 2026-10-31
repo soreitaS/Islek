@@ -1,0 +1,123 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject StockCountPendingStore CountStore
+@inject WorkspaceSession Session
+@using Microsoft.JSInterop
+<div class="page-heading"><div><h1>Ürünler</h1><p>Ürün ve hizmet kartlarını bir arada tut.</p></div><div class="heading-actions"><button class="icon-button" disabled="@loading" @onclick="Load" aria-label="Yenile"><UiIcon Name="refresh" /></button>@if (Membership.IsOwner) { <button class="button" @onclick="() => showCreate = true"><UiIcon Name="plus" />Ürün ekle</button> }</div></div>
+@if (!Membership.IsOwner) { <div class="read-only-note"><UiIcon Name="shield" /><span>Kartları görüntüleyebilirsin. Yeni kart eklemek için işletme sahibinle görüş.</span></div> }
+@if (showCreate && Membership.IsOwner) { <ProductCreateForm TenantId="Membership.TenantId" Saved="Created" Closed="() => showCreate = false" /> }
+@if (notice is not null) { <p class="form-notice" role="status">@notice</p> }
+@if (error is not null) { <p class="form-error" role="alert">@error</p> }
+@if (pendingCount is not null && Membership.IsOwner) { <p class="form-notice">Sonucu kontrol bekleyen stok sayımı var. <button class="text-button" @onclick="RecoverCount">Sayım sonucunu kontrol et</button></p> }
+@if (pendingError is not null && Membership.IsOwner) { <p class="form-error" role="alert">@pendingError</p> }
+@if (alertSummary is { } summary)
+{
+    <section class="panel stock-alert-overview" aria-label="Stok uyarıları"><header class="panel-heading"><div><h2>Azalan stoklar</h2><p class="muted small">Tüm aktif stok ürünleri kontrol edilir.</p></div><button class="text-button" @onclick='() => OpenAlerts("All")'>Tüm uyarılar<UiIcon Name="arrow" /></button></header><div class="stock-alert-summary"><button @onclick='() => OpenAlerts("Low")'><strong>@summary.LowCount</strong> ürün azalıyor</button><button @onclick='() => OpenAlerts("OutOfStock")'><strong>@summary.OutOfStockCount</strong> ürün tükendi</button></div></section>
+}
+@if (alertError is not null) { <p class="form-error" role="alert">@alertError <button class="text-button" @onclick="RefreshAlerts">Uyarıları yeniden yükle</button></p> }
+<div class="list-toolbar"><div class="search-box"><UiIcon Name="search" /><label class="sr-only" for="product-search">Ürün ara</label><input id="product-search" type="search" placeholder="Ad, kod, barkod, kategori veya marka ara…" autocomplete="off" @bind="search" @bind:event="oninput" /></div><div class="filter-tabs" aria-label="Ürünler filtresi">@foreach (var tab in Filters) { <button type="button" class="@(filter == tab.Key ? "active" : "")" @onclick="() => filter = tab.Key" aria-pressed="@(filter == tab.Key)">@tab.Title</button> }</div></div>
+<div class="stock-alert-actions"><button class="button secondary compact" @onclick='() => OpenAlerts("Low")'>Azalan stoklar</button><button class="button secondary compact" @onclick='() => OpenAlerts("OutOfStock")'>Stoğu tükenenler</button></div>
+@if (loading) { <div class="loading-state" role="status"><span class="spinner"></span>Ürünler yükleniyor…</div> }
+else if (products.Count == 0)
+{
+    <div class="empty-state"><div class="empty-icon"><UiIcon Name="box" /></div><h3>Henüz bir ürün kartın yok.</h3><p>@(Membership.IsOwner ? "İlk ürününü ekleyerek ürün listeni oluşturmaya başla." : "İşletme sahibi ürün eklediğinde burada görünecek.")</p>@if (Membership.IsOwner) { <button class="button soft" @onclick="() => showCreate = true"><UiIcon Name="plus" />İlk ürünü ekle</button> }</div>
+}
+else if (!Filtered.Any())
+{
+    <div class="empty-state"><div class="empty-icon"><UiIcon Name="search" /></div><h3>Eşleşen ürün bulunamadı.</h3><p>Başka bir ad, kod veya barkodla tekrar arayabilirsin.</p></div>
+}
+else
+{
+    <div class="results-meta"><span>@Filtered.Count() ürün gösteriliyor</span><span>Ürün ve hizmet kartları</span></div>
+    <div class="table-wrap"><table class="data-table"><caption class="sr-only">@Membership.Name ürünleri</caption><thead><tr><th scope="col">Ürün</th><th scope="col" class="hide-mobile">Barkod</th><th scope="col" class="hide-mobile">Tür</th><th scope="col" class="align-right">Birim fiyat</th><th scope="col"><span class="sr-only">İşlem</span></th></tr></thead><tbody>
+        @foreach (var item in Filtered)
+        {
+            <tr @key="item.Id"><td><div class="name-cell"><span class="product-avatar @(item.Kind == "Service" ? "service" : "")" aria-hidden="true"><UiIcon Name="@(item.Kind == "Service" ? "spark" : "box")" /></span><div><strong>@item.Name</strong><small>@item.Sku · @item.Unit</small><small>@string.Join(" · ", new[] { item.Category, item.Brand }.Where(x => !string.IsNullOrEmpty(x)))</small>@if (!item.IsActive) { <span class="badge gray">Arşivde</span> }@if (item.Kind == "Stock") { <small>Stok: @item.StockQuantity?.ToString("0.####", Turkish) @item.Unit</small>@if (item.StockStatus is "Low" or "OutOfStock") { <span class="stock-badge @(item.StockStatus == "Low" ? "stock-low" : "stock-out")">@StockLabel(item.StockStatus)</span> } }</div></div></td><td class="hide-mobile">@(item.Barcode ?? "—")</td><td class="hide-mobile"><span class="badge @(item.Kind == "Service" ? "blue" : "")">@(item.Kind == "Service" ? "Hizmet" : "Ürün")</span></td><td class="price-cell">@Money(item.UnitPrice)<br /><span class="muted small">@(item.PriceMode == "TaxInclusive" ? "KDV dahil" : "KDV hariç")</span></td><td class="action-cell"><button class="text-button product-details" type="button" @onclick="() => OpenDetails(item.Id)" aria-label="@($"{item.Name} ayrıntıları")">Detay<UiIcon Name="arrow" /></button></td></tr>
+        }
+    </tbody></table></div>
+}
+@if (!loading)
+{
+    <p class="muted small catalog-pagination-note">@products.Count kayıt yüklendi · Arama ve filtreler yüklenen kayıtlar içindedir.</p>
+    @if (hasMore) { <button class="button secondary compact" disabled="@loadingMore" @onclick="LoadMore">@(loadingMore ? "Yükleniyor…" : "Daha fazla ürün yükle")</button> }
+}
+@if (details is { } selected)
+{
+    <ProductDetails @key="selected" TenantId="Membership.TenantId" ProductId="selected" BeginCount="recoverCount" IsOwner="Membership.IsOwner" Closed="() => details = null" Changed="Updated" />
+}
+
+@if (showAlerts) { <StockAlertsDialog TenantId="Membership.TenantId" InitialFilter="@alertFilter" Closed="() => showAlerts = false" ProductSelected="AlertProductSelected" /> }
+
+@code {
+    [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
+    private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
+    private readonly CancellationTokenSource lifetime = new();
+    private List<ProductInfo> products = [];
+    private bool loading = true, loadingMore, hasMore, showCreate;
+    private string search = "";
+    private string? error, notice;
+    private string filter = "all";
+    private Guid? details;
+    private bool showAlerts, recoverCount, disposed;
+    private string alertFilter = "All";
+    private StockAlertsInfo? alertSummary;
+    private PendingStockCount? pendingCount;
+    private string? alertError, pendingError;
+    private static readonly (string Key, string Title)[] Filters = [("all", "Aktif kartlar"), ("Stock", "Ürünler"), ("Service", "Hizmetler"), ("archived", "Arşiv")];
+    private IEnumerable<ProductInfo> Filtered => products.Where(p => (filter == "archived" ? !p.IsActive : p.IsActive && (filter == "all" || p.Kind == filter)) &&
+        (string.IsNullOrWhiteSpace(search) || Turkish.CompareInfo.IndexOf($"{p.Name} {p.Sku} {p.Barcode} {p.Category} {p.Brand}", search.Trim(), CompareOptions.IgnoreCase) >= 0));
+    private static string StockLabel(string? status) => status switch { "OutOfStock" => "Stok tükendi", "Low" => "Stok azalıyor", _ => "Stok yeterli" };
+    private static string Money(decimal value) => "₺" + value.ToString("#,0.00##", Turkish);
+    protected override async Task OnInitializedAsync() { CountStore.Changed += PendingChanged; await Load(); await RefreshPending(); }
+    private async Task Load()
+    {
+        if (loadingMore) return;
+        loading = true; error = null; products = [];
+        try { await Task.WhenAll(FetchPage(), RefreshAlerts()); } catch (ApiException ex) { error = ex.Message; } catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task LoadMore()
+    {
+        if (loadingMore || loading) return;
+        loadingMore = true; error = null;
+        try { await FetchPage(); } catch (ApiException ex) { error = ex.Message; } catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loadingMore = false; }
+    }
+    private async Task FetchPage()
+    {
+        var page = await Api.GetAsync<List<ProductInfo>>($"api/v1/tenants/{Membership.TenantId}/products?limit=100&offset={products.Count}", lifetime.Token);
+        products.AddRange(page); hasMore = page.Count == 100;
+    }
+    private async Task Created()
+    {
+        showCreate = false; filter = "all"; notice = "Ürün kaydedildi."; search = ""; await Load();
+    }
+    private async Task Updated(ProductInfo updated)
+    {
+        if (disposed) return;
+        var index = products.FindIndex(x => x.Id == updated.Id);
+        if (index >= 0) products[index] = updated;
+        notice = "Ürün güncellendi.";
+        await RefreshAlerts();
+    }
+    private void OpenDetails(Guid id) { recoverCount = false; details = id; }
+    private void OpenAlerts(string value) { alertFilter = value; showAlerts = true; }
+    private void AlertProductSelected(Guid id) { showAlerts = false; OpenDetails(id); }
+    private void RecoverCount() { if (pendingCount is not null) { recoverCount = true; details = pendingCount.ProductId; } }
+    private void PendingChanged() { if (!disposed) _ = InvokeAsync(async () => { await RefreshPending(); if (!disposed) StateHasChanged(); }); }
+    private async Task RefreshPending()
+    {
+        if (!Membership.IsOwner || Session.User is null) return;
+        try { pendingCount = await CountStore.ReadAsync(Session.User.UserId, Membership.TenantId); pendingError = null; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { pendingError = "Bekleyen sayım kontrol edilemedi. Tarayıcı oturum depolamasını kontrol edin."; }
+    }
+    private async Task RefreshAlerts()
+    {
+        if (disposed) return;
+        alertError = null;
+        try { alertSummary = await Api.GetAsync<StockAlertsInfo>($"api/v1/tenants/{Membership.TenantId}/products/stock-alerts?limit=1", lifetime.Token); }
+        catch (ApiException ex) { alertSummary = null; alertError = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+    }
+    public void Dispose() { disposed = true; CountStore.Changed -= PendingChanged; lifetime.Cancel(); lifetime.Dispose(); }
+}

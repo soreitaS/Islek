@@ -1,0 +1,7 @@
+@page "/products"
+@inject WorkspaceSession Session
+
+<PageTitle>Ürünler · İşlek</PageTitle>
+<WorkspaceGate>
+    @if (Session.Tenant is { } membership) { <ProductCatalog @key="membership.TenantId" Membership="membership" /> }
+</WorkspaceGate>

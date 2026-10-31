@@ -1,0 +1,91 @@
+@implements IDisposable
+@inject ApiClient Api
+
+<UiDialog Title="@Title" Description="@Description" Busy="saving" Class="@(mode == "stock" ? "statement-modal" : mode == "changes" ? "receipt-modal" : null)" Kind="product-details" Closed="Closed">
+    @if (loading) { <div class="modal-body"><p role="status">Ürün bilgileri yükleniyor…</p></div> }
+    else if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="Load">Tekrar dene</button></div> }
+    else if (product is { } p)
+    {
+        @if (mode is "edit" or "status" or "barcode" or "threshold" && IsOwner)
+        {
+            <ProductChangeForm @key="mode" TenantId="TenantId" Product="p" Mode="@mode" Saved="Saved" Reloaded="Reloaded" Cancelled="Back" BusyChanged="value => saving = value" />
+        }
+        else if (mode == "changes" && IsOwner) { <ProductChangeHistory TenantId="TenantId" ProductId="ProductId" Back="Back" /> }
+        else if (mode == "count" && IsOwner && p.Kind == "Stock") { <StockCountForm TenantId="TenantId" ProductId="ProductId" Saved="CountSaved" Back="Back" BusyChanged="value => saving = value" /> }
+        else if (mode == "stock" && IsOwner && p.Kind == "Stock") { <ProductStockHistory TenantId="TenantId" ProductId="ProductId" Back="Back" CanCount="p.IsActive" CountRequested='() => Open("count")' /> }
+        else
+        {
+            @if (countNotice is not null) { <div class="modal-body"><p class="form-notice" role="status">@countNotice</p></div> }
+            <div class="modal-body"><dl class="details-list">
+                <div><dt>Durum</dt><dd>@(p.IsActive ? "Aktif" : "Arşivde")</dd></div><div><dt>Kategori</dt><dd>@(p.Category ?? "—")</dd></div><div><dt>Marka</dt><dd>@(p.Brand ?? "—")</dd></div><div><dt>Ürün kodu</dt><dd>@p.Sku</dd></div><div><dt>Barkod</dt><dd>@(p.Barcode ?? "—")</dd></div><div><dt>Tür / birim</dt><dd>@(p.Kind == "Service" ? "Hizmet" : "Ürün") / @p.Unit</dd></div>
+                @if (p.Kind == "Stock") { <div><dt>Stok</dt><dd>@Quantity(p.StockQuantity ?? 0) @p.Unit</dd></div><div><dt>Minimum stok seviyesi</dt><dd>@(p.MinimumStockQuantity is { } minimum ? Quantity(minimum) : "Tanımlanmadı")</dd></div><div><dt>Stok durumu</dt><dd>@(p.StockStatus switch { "OutOfStock" => "Stok tükendi", "Low" => "Stok azalıyor", _ => "Stok yeterli" })</dd></div> }
+                <div><dt>Birim fiyat</dt><dd>₺@p.UnitPrice.ToString("#,0.00##", Turkish)</dd></div><div><dt>KDV oranı</dt><dd>%@p.TaxRate.ToString("0.##", Turkish)</dd></div><div><dt>Fiyat girişi</dt><dd>@(p.PriceMode == "TaxInclusive" ? "KDV dahil" : "KDV hariç")</dd></div>
+            </dl></div>
+            <footer class="modal-footer">
+                @if (IsOwner)
+                {
+                    <button class="button secondary" @onclick='() => Open("edit")'><UiIcon Name="box" />Kartı ve fiyatı düzenle</button>
+                    <button class="button secondary" @onclick='() => Open("changes")'><UiIcon Name="receipt" />Değişiklik geçmişi</button>
+                    <button class="button secondary" @onclick='() => Open("status")'><UiIcon Name="box" />@(p.IsActive ? "Arşivle" : "Yeniden etkinleştir")</button>
+                    @if (p.IsActive) { <button class="button secondary" @onclick='() => Open("barcode")'>Barkod düzenle</button> }
+                    @if (p.Kind == "Stock")
+                    {
+                        <button class="button" @onclick='() => Open("stock")'><UiIcon Name="receipt" />Stok hareketleri</button>
+                        @if (p.IsActive) { <button class="button" @onclick='() => Open("count")'><UiIcon Name="plus" />Stok sayımı</button> }
+                        @if (p.IsActive) { <button class="button secondary" @onclick='() => Open("threshold")'>Kritik stok seviyesi</button> }
+                    }
+                }
+                <button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button>
+            </footer>
+        }
+    }
+</UiDialog>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid ProductId { get; set; }
+    [Parameter] public bool BeginCount { get; set; }
+    [Parameter] public bool IsOwner { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<ProductInfo> Changed { get; set; }
+    private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
+    private readonly CancellationTokenSource lifetime = new();
+    private ProductInfo? product;
+    private string mode = "details";
+    private string? error, countNotice;
+    private bool loading, saving, statusTargetActive, disposed;
+    private string Title => mode switch { "edit" => "Kartı ve fiyatı düzenle", "status" => statusTargetActive ? "Ürünü yeniden etkinleştir" : "Ürünü arşivle", "barcode" => "Barkod düzenle", "threshold" => "Kritik stok seviyesi", "changes" => "Değişiklik geçmişi", "stock" => "Stok hareketleri", "count" => "Stok sayımı", _ => product?.Name ?? "Ürün kartı" };
+    private string Description => mode == "details" ? "Ürün kartı bilgileri" : $"{product?.Sku} · {product?.Name}";
+    private static string Quantity(decimal value) => value.ToString("#,0.####", Turkish);
+    protected override async Task OnInitializedAsync() { if (BeginCount && IsOwner) mode = "count"; await Load(); }
+    private async Task Load()
+    {
+        loading = true; error = null;
+        try { product = await Api.GetAsync<ProductInfo>($"api/v1/tenants/{TenantId}/products/{ProductId}", lifetime.Token); }
+        catch (ApiException ex) { product = null; error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private void Open(string next)
+    {
+        if (!IsOwner || saving) return;
+        if (next == "status") statusTargetActive = product?.IsActive != true;
+        mode = next;
+    }
+    private void Back() { if (!saving) mode = "details"; }
+    private async Task Saved(ProductInfo updated) { product = updated; mode = "details"; await Changed.InvokeAsync(updated); }
+    private async Task Reloaded(ProductInfo updated) { product = updated; await Changed.InvokeAsync(updated); }
+    private async Task CountSaved(StockCountResult count)
+    {
+        countNotice = $"{count.Number} · {count.Sku} stok sayımı kaydedildi.";
+        try
+        {
+            var updated = await Api.GetAsync<ProductInfo>($"api/v1/tenants/{TenantId}/products/{count.ProductId}");
+            if (disposed) return;
+            if (count.ProductId == ProductId) product = updated;
+            await Changed.InvokeAsync(updated);
+        }
+        catch (ApiException) { countNotice += " Güncel kart bilgileri alınamadı; listeyi yenileyin."; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

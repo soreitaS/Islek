@@ -1,0 +1,84 @@
+@inject ApiClient Api
+
+<EditForm Model="input" OnValidSubmit="Submit" @key="input">
+    <fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">Ürün değişikliği</legend>
+        <div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+            @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+            @if (conflict)
+            {
+                <p class="muted small">Kaydınız uygulanmadı. Güncel kartı yüklemek formdaki değerleri yeniler. Kontrol ettikten sonra yeniden kaydedin.</p>
+                <button class="button secondary compact" type="button" @onclick="Reload">Güncel kartı yükle</button>
+            }
+            @if (Mode == "edit")
+            {
+                <div class="field"><label for="edit-name">Ürün adı</label><InputText id="edit-name" @bind-Value="input.Name" maxlength="200" autofocus /></div>
+                <div class="form-row"><div class="field"><label for="edit-category">Kategori (isteğe bağlı)</label><InputText id="edit-category" @bind-Value="input.Category" maxlength="100" /></div><div class="field"><label for="edit-brand">Marka (isteğe bağlı)</label><InputText id="edit-brand" @bind-Value="input.Brand" maxlength="100" /></div></div>
+                <div class="form-row"><div class="field"><label for="edit-price">Birim fiyat (₺)</label><InputNumber id="edit-price" @bind-Value="input.UnitPrice" min="0" step="0.0001" /></div><div class="field"><label for="edit-tax">KDV oranı (%)</label><InputNumber id="edit-tax" @bind-Value="input.TaxRate" min="0" max="100" step="0.01" /></div></div>
+                <div class="field"><label for="edit-mode">Fiyat girişi</label><InputSelect id="edit-mode" @bind-Value="input.PriceMode"><option value="TaxInclusive">KDV dahil</option><option value="TaxExclusive">KDV hariç</option></InputSelect></div>
+                <p class="muted small">Yeni fiyat sonraki satışlarda önerilir. Önceki satışların adı, fiyatı ve KDV bilgileri korunur. Stok miktarı sayım ve mal girişleriyle yönetilir. Ürün kodu, kart türü ve birim bu ekrandan değiştirilmez.</p>
+            }
+            else if (Mode == "status")
+            {
+                <p class="confirm-copy">@(!targetActive ? "Bu kart arşive alınacak. Önceki satışlar, alışlar ve stok hareketleri korunur. Kart yeni işlemlerde kullanılamaz." : "Bu kart yeniden etkinleştirilecek ve yeni işlemlerde kullanılabilecek.")</p>
+            }
+            else if (Mode == "barcode")
+            {
+                <div class="field"><label for="edit-barcode">Ürün barkodu</label><InputText id="edit-barcode" @bind-Value="input.Barcode" maxlength="128" autocomplete="off" autofocus /><small>Baştaki sıfırlar korunur. Barkodu kaldırmak için alanı boş bırakın. Barkod aynı işletmede tek ürüne ait olabilir.</small></div>
+            }
+            else if (Mode == "threshold")
+            {
+                <div class="field"><label for="edit-minimum">Minimum stok seviyesi (isteğe bağlı)</label><InputNumber id="edit-minimum" @bind-Value="input.MinimumStockQuantity" min="0" step="0.0001" /><small>Bu miktarın altına inince uyarı gösterilir. Boş bırakırsanız yalnız tükenen stok bildirilir.</small></div>
+            }
+            @if (Mode is "edit" or "status")
+            {
+                <div class="field"><label for="edit-reason">Değişiklik nedeni</label><InputText id="edit-reason" @bind-Value="input.Reason" maxlength="500" /></div>
+            }
+        </div>
+        <footer class="modal-footer"><span class="modal-footer-note">İşletmene özel kaydedilir.</span><button class="button secondary" type="button" @onclick="() => Cancelled.InvokeAsync()">Vazgeç</button><button class="button @(Mode == "status" && !targetActive ? "danger" : "")" type="submit" disabled="@conflict">@(busy ? "Kaydediliyor…" : SubmitLabel)</button></footer>
+    </fieldset>
+</EditForm>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter, EditorRequired] public ProductInfo Product { get; set; } = default!;
+    [Parameter] public string Mode { get; set; } = "edit";
+    [Parameter] public EventCallback<ProductInfo> Reloaded { get; set; }
+    [Parameter] public EventCallback<ProductInfo> Saved { get; set; }
+    [Parameter] public EventCallback Cancelled { get; set; }
+    [Parameter] public EventCallback<bool> BusyChanged { get; set; }
+    private ProductInfo snapshot = default!;
+    private ProductChangeInput input = new();
+    private bool busy, conflict, targetActive;
+    private string? error;
+    private string SubmitLabel => Mode switch { "status" => targetActive ? "Yeniden etkinleştir" : "Arşivle", "barcode" => "Barkodu kaydet", "threshold" => "Seviyeyi kaydet", _ => "Değişiklikleri kaydet" };
+    protected override void OnInitialized() { snapshot = Product; targetActive = !Product.IsActive; input = ProductChangeInput.From(snapshot, Mode); }
+    private async Task Submit()
+    {
+        if (busy || conflict) return;
+        busy = true; error = null; await BusyChanged.InvokeAsync(true);
+        try
+        {
+            if (Mode is "barcode" or "threshold" && !snapshot.IsActive) { error = "Aktif bir ürün seçin."; return; }
+            object body = Mode switch
+            {
+                "status" => new { isActive = targetActive, snapshot.Version, input.Reason },
+                "barcode" => new { input.Barcode, snapshot.Version },
+                "threshold" => new { input.MinimumStockQuantity, snapshot.Version },
+                _ => new { input.Name, input.Category, input.Brand, input.UnitPrice, input.TaxRate, input.PriceMode, snapshot.Version, input.Reason }
+            };
+            var suffix = Mode switch { "status" => "/status", "barcode" => "/barcode", "threshold" => "/stock-threshold", _ => "" };
+            var updated = await Api.PutAsync<ProductInfo>($"api/v1/tenants/{TenantId}/products/{snapshot.Id}{suffix}", body);
+            await Saved.InvokeAsync(updated);
+        }
+        catch (ApiException ex) { error = ex.Message; conflict = ex.Code == "product_changed"; }
+        finally { busy = false; await BusyChanged.InvokeAsync(false); }
+    }
+    private async Task Reload()
+    {
+        if (busy) return;
+        busy = true; await BusyChanged.InvokeAsync(true);
+        try { snapshot = await Api.GetAsync<ProductInfo>($"api/v1/tenants/{TenantId}/products/{snapshot.Id}"); input = ProductChangeInput.From(snapshot, Mode); conflict = false; error = null; await Reloaded.InvokeAsync(snapshot); }
+        catch (ApiException ex) { error = ex.Message; }
+        finally { busy = false; await BusyChanged.InvokeAsync(false); }
+    }
+}

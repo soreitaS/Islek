@@ -1,0 +1,48 @@
+@implements IDisposable
+@inject ApiClient Api
+<div class="modal-body">
+    @if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary compact" @onclick="() => Load(offset)">Tekrar dene</button> }
+    @if (busy) { <p role="status">Değişiklikler yükleniyor…</p> }
+    else if (history is { } result)
+    {
+        @if (result.Entries.Count == 0) { <p>Henüz kart değişikliği yok.</p> }
+        @foreach (var change in result.Entries)
+        {
+            <article class="receipt-line"><h3>@change.CreatedByName</h3><p class="muted small">@change.CreatedAtUtc.ToLocalTime().ToString("g", Turkish)</p><p>@change.Reason</p>
+                <dl class="details-list">@foreach (var field in Fields(change.Before, change.After).Where(x => x.Before != x.After)) { <div><dt>@field.Label</dt><dd>@field.Before → @field.After</dd></div> }</dl>
+            </article>
+        }
+        <div class="statement-pagination"><span>@result.TotalCount değişiklik kaydı</span><div><button class="button secondary compact" disabled="@(offset == 0)" @onclick="() => Load(Math.Max(0, offset - 25))">Önceki</button><button class="button secondary compact" disabled="@(!result.HasMore)" @onclick="() => Load(offset + 25)">Sonraki</button></div></div>
+    }
+</div>
+<footer class="modal-footer"><button class="button secondary" @onclick="() => Back.InvokeAsync()">Ürün detayına dön</button></footer>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid ProductId { get; set; }
+    [Parameter] public EventCallback Back { get; set; }
+    private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
+    private readonly CancellationTokenSource lifetime = new();
+    private ProductChanges? history;
+    private int offset;
+    private bool busy;
+    private string? error;
+    protected override Task OnInitializedAsync() => Load(0);
+    private async Task Load(int nextOffset)
+    {
+        if (busy) return;
+        busy = true; error = null;
+        try { var result = await Api.GetAsync<ProductChanges>($"api/v1/tenants/{TenantId}/products/{ProductId}/changes?offset={nextOffset}&limit=25", lifetime.Token); history = result; offset = nextOffset; }
+        catch (ApiException ex) { history = null; error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { busy = false; }
+    }
+    private static IEnumerable<(string Label, string Before, string After)> Fields(ProductSnapshot a, ProductSnapshot b) =>
+    [
+        ("Ürün adı", a.Name, b.Name), ("Kategori", a.Category ?? "—", b.Category ?? "—"), ("Marka", a.Brand ?? "—", b.Brand ?? "—"),
+        ("Birim fiyat", a.UnitPrice.ToString("#,0.00##", Turkish), b.UnitPrice.ToString("#,0.00##", Turkish)),
+        ("KDV oranı", a.TaxRate.ToString("0.##", Turkish), b.TaxRate.ToString("0.##", Turkish)),
+        ("Fiyat girişi", a.PriceMode == "TaxInclusive" ? "KDV dahil" : "KDV hariç", b.PriceMode == "TaxInclusive" ? "KDV dahil" : "KDV hariç"),
+        ("Durum", a.IsActive ? "Aktif" : "Arşivde", b.IsActive ? "Aktif" : "Arşivde")
+    ];
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
+}
