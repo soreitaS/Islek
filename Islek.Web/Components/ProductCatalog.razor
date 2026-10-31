@@ -3,7 +3,7 @@
 @inject StockCountPendingStore CountStore
 @inject WorkspaceSession Session
 @using Microsoft.JSInterop
-<div class="page-heading"><div><h1>Ürünler</h1><p>Ürün ve hizmet kartlarını bir arada tut.</p></div><div class="heading-actions"><button class="icon-button" disabled="@loading" @onclick="Load" aria-label="Yenile"><UiIcon Name="refresh" /></button>@if (Membership.IsOwner) { <button class="button" @onclick="() => showCreate = true"><UiIcon Name="plus" />Ürün ekle</button> }</div></div>
+<div class="page-heading"><div><h1>Ürünler</h1><p>Ürün ve hizmet kartlarını bir arada tut.</p></div><div class="heading-actions"><button class="icon-button" disabled="@loading" @onclick="Load" aria-label="Yenile"><UiIcon Name="refresh" /></button>@if (Membership.IsOwner) { <CardCsvActions TenantId="Membership.TenantId" Kind="products" Imported="CsvImported" /><button class="button" @onclick="() => showCreate = true"><UiIcon Name="plus" />Ürün ekle</button> }</div></div>
 @if (!Membership.IsOwner) { <div class="read-only-note"><UiIcon Name="shield" /><span>Kartları görüntüleyebilirsin. Yeni kart eklemek için işletme sahibinle görüş.</span></div> }
 @if (showCreate && Membership.IsOwner) { <ProductCreateForm TenantId="Membership.TenantId" Saved="Created" Closed="() => showCreate = false" /> }
 @if (notice is not null) { <p class="form-notice" role="status">@notice</p> }
@@ -87,6 +87,12 @@ else
     {
         var page = await Api.GetAsync<List<ProductInfo>>($"api/v1/tenants/{Membership.TenantId}/products?limit=100&offset={products.Count}", lifetime.Token);
         products.AddRange(page); hasMore = page.Count == 100;
+    }
+    private async Task CsvImported(CardImportResult imported)
+    {
+        if (disposed) return;
+        notice = $"{imported.RowCount} ürün kartı aktarıldı.";
+        search = ""; filter = "all"; await Load();
     }
     private async Task Created()
     {

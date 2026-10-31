@@ -1,0 +1,41 @@
+@implements IDisposable
+@inject CardImportPendingStore Store
+@inject WorkspaceSession Session
+@inject CsvDownloads Downloads
+@using Microsoft.JSInterop
+
+<div class="csv-actions">
+    <button class="button secondary" @onclick="() => showImport = true"><UiIcon Name="plus" />@(pending is null ? "CSV içe aktar" : "Aktarım sonucunu kontrol et")</button>
+    <button class="button secondary" disabled="@exporting" @onclick="Export"><UiIcon Name="receipt" />@(exporting ? "Hazırlanıyor…" : "CSV dışa aktar")</button>
+    @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+</div>
+@if (showImport) { <CardImportDialog TenantId="TenantId" Kind="@Kind" Closed="() => showImport = false" Imported="Imported" /> }
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public string Kind { get; set; } = "products";
+    [Parameter] public EventCallback<CardImportResult> Imported { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private PendingCardImport? pending;
+    private string? error;
+    private bool showImport, exporting, disposed;
+    protected override async Task OnInitializedAsync() { Store.Changed += PendingChanged; await RefreshPending(); }
+    private void PendingChanged() { if (!disposed) _ = InvokeAsync(async () => { await RefreshPending(); if (!disposed) StateHasChanged(); }); }
+    private async Task RefreshPending()
+    {
+        if (Session.User is null) return;
+        try { pending = await Store.ReadAsync(Session.User.UserId, TenantId, Kind); }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = "Bekleyen aktarım kontrol edilemedi. Tarayıcı oturum depolamasını kontrol edin."; }
+    }
+    private async Task Export()
+    {
+        if (exporting) return;
+        exporting = true; error = null;
+        try { await Downloads.DownloadAsync($"api/v1/tenants/{TenantId}/card-exports/{Kind}", Kind == "products" ? "urunler.csv" : "cariler.csv", lifetime.Token); }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (JSException) { error = "Dosya indirilemedi. Yeniden deneyin."; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { exporting = false; }
+    }
+    public void Dispose() { disposed = true; Store.Changed -= PendingChanged; lifetime.Cancel(); lifetime.Dispose(); }
+}

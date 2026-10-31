@@ -1,0 +1,13 @@
+@page "/transfers"
+@inject WorkspaceSession Session
+<PageTitle>CSV aktarımı · İşlek</PageTitle>
+<WorkspaceGate>
+    @if (Session.Tenant is { IsOwner: true } membership)
+    {
+        <div class="page-heading"><div><h1>CSV aktarımı</h1><p>Ürün ve cari kartlarını şablonla aktar veya dosya olarak indir.</p></div></div>
+        <section class="panel report-entry"><div><h2>Ürünler</h2><p class="muted">Ürün/hizmet kartları, fiyatlar, barkod, kategori ve marka. Stok ve maliyet aktarılmaz.</p></div><CardCsvActions @key='(membership.TenantId, "products")' TenantId="membership.TenantId" Kind="products" /></section>
+        <section class="panel report-entry"><div><h2>Cariler</h2><p class="muted">Müşteri/tedarikçi kartları, telefon ve e-posta. Açılış bakiyesi aktarılmaz.</p></div><CardCsvActions @key='(membership.TenantId, "parties")' TenantId="membership.TenantId" Kind="parties" /></section>
+        <p class="muted small">İçe aktarma dosya başına 500 kayıt / 1 MiB ile sınırlıdır. Dışa aktarma seçilen işletmenin tüm kartlarını kapsar; otomatik Genel Müşteri kartı dahil değildir.</p>
+    }
+    else { <h1>Yetki gerekli</h1><p class="form-error">CSV aktarımını yalnız işletme sahibi kullanabilir.</p> }
+</WorkspaceGate>

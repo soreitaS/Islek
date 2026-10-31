@@ -1,0 +1,159 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject CardImportPendingStore Store
+@inject CsvDownloads Downloads
+@using System.Net
+@using System.Text
+@using Microsoft.JSInterop
+
+<UiDialog Title="@(Kind == "products" ? "Ürünleri CSV ile içe aktar" : "Carileri CSV ile içe aktar")" Description="Şablonu doldur → önizle → onayla." Class="statement-modal" Busy="confirming" Closed="Closed">
+    <div class="modal-body">
+        @if (error is not null) { <p class="import-error" role="alert">@error</p> }
+        @if (!ready) { <button class="button secondary" disabled="@initializing" @onclick="Initialize">@(initializing ? "Kontrol ediliyor…" : "Yeniden dene")</button> }
+        else if (result is { } completed)
+        {
+            <p class="form-notice" role="status">@completed.RowCount kayıt aktarıldı.</p><p>@completed.CreatedByName · @completed.CreatedAtUtc.ToLocalTime().ToString("g", Turkish)</p><p class="muted small">@(Kind == "products" ? "Ürün kartları oluşturuldu. Stok miktarı ve maliyet aktarılmadı." : "Cari kartları oluşturuldu. Açılış bakiyesi aktarılmadı.")</p>
+        }
+        else if (pending is { } previous)
+        {
+            <p role="status">Önceki aktarımın sonucu henüz doğrulanmadı. Aynı isteği kontrol edin; kartlar ikinci kez oluşturulmaz.</p><p>@previous.RowCount @(Kind == "products" ? "ürün" : "cari") satırı · @previous.FileName</p>
+        }
+        else
+        {
+            <p>@(Kind == "products" ? "Bu işlem yalnızca ürün/hizmet kartlarını oluşturur. Stok miktarı ve maliyet için mal girişi veya stok sayımı kullanın." : "Müşteri ve tedarikçi rollerini Evet/Hayir olarak belirtin. Aynı cari iki role de sahip olabilir. Açılış bakiyesi aktarılmaz.")</p>
+            <p>UTF-8 CSV · en fazla 500 kayıt / 1 MiB. Mevcut kartlar güncellenmez; kod ve barkod tekrarları hata olarak gösterilir. Şablondaki örnek satırı kendi kayıtlarınızla değiştirin.</p>
+            <button class="button secondary compact" disabled="@templateBusy" @onclick="Template">CSV şablonunu indir</button>
+            <div class="field"><label for="import-file">CSV dosyası</label><InputFile id="import-file" OnChange="FileChanged" accept=".csv,text/csv" disabled="@confirming" /><small>Excel’de CSV UTF-8 olarak kaydedin. Ondalık için virgül veya nokta, ayırıcı için noktalı virgül kullanabilirsiniz.</small></div>
+            <button class="button secondary" disabled="@(reading || previewing || csv is null)" @onclick="Preview">@(reading ? "Dosya okunuyor…" : previewing ? "Önizleniyor…" : "Dosyayı önizle")</button>
+            @if (preview is { } check)
+            {
+                <section aria-label="Aktarım önizlemesi"><h3>Önizleme</h3><p>Dosya: @fileName</p><p>@check.Rows.Count satır · @check.ValidCount geçerli · @(check.Rows.Count - check.ValidCount) hatalı. @(check.Token is not null ? "Henüz kayıt yapılmadı. Tüm satırları kontrol edip onaylayın." : "Hataları dosyada düzeltip yeniden yükleyin. Hiçbir kart kaydedilmedi.")</p>
+                    @if (check.ExpiresAtUtc is { } expiry) { <p class="muted small">Önizleme son geçerlilik: @expiry.ToLocalTime().ToString("g", Turkish)</p> }
+                    @foreach (var message in check.Errors) { <p class="import-error">@message</p> }
+                    <div class="import-table table-wrap" tabindex="0" role="region" aria-label="CSV satırları"><table class="data-table"><thead><tr><th>Satır</th>@foreach (var header in check.Headers) { <th>@header</th> }<th>Kontrol</th></tr></thead><tbody>@foreach (var row in check.Rows) { <tr><td>@row.Line</td>@for (var index = 0; index < check.Headers.Length; index++) { <td>@row.Values.ElementAtOrDefault(index)</td> }<td class="import-row-status @(row.Errors.Count > 0 ? "import-error" : "")">@if (row.Errors.Count == 0) { <span>Geçerli</span> } else { @foreach (var message in row.Errors) { <div>@message</div> } }</td></tr> }</tbody></table></div>
+                </section>
+            }
+        }
+    </div>
+    <footer class="modal-footer"><button class="button secondary" disabled="@confirming" @onclick="() => Closed.InvokeAsync()">Kapat</button>
+        @if (pending is not null) { <button class="button" disabled="@confirming" @onclick="Confirm">@(confirming ? "Kontrol ediliyor…" : "Aktarımı kontrol et / tekrar dene")</button> }
+        else if (CanConfirm) { <button class="button" disabled="@confirming" @onclick="Confirm">@(confirming ? "Aktarılıyor…" : $"{preview!.Rows.Count} kaydı onayla ve aktar")</button> }
+    </footer>
+</UiDialog>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public string Kind { get; set; } = "products";
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<CardImportResult> Imported { get; set; }
+    private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
+    private CancellationTokenSource fileWork = new();
+    private readonly CancellationTokenSource lifetime = new();
+    private Guid userId;
+    private int version;
+    private bool ready, initializing, reading, previewing, confirming, templateBusy, disposed;
+    private string? error, csv;
+    private string fileName = "";
+    private CardImportPreview? preview;
+    private PendingCardImport? pending;
+    private CardImportResult? result;
+    private bool CanConfirm => ready && !reading && !previewing && pending is null && result is null && preview is { Token: not null } p && p.Rows.Count > 0 && p.ValidCount == p.Rows.Count && p.Errors.Count == 0 && p.Rows.All(x => x.Errors.Count == 0);
+    protected override async Task OnInitializedAsync() { userId = Session.User!.UserId; await Initialize(); }
+    private async Task Initialize()
+    {
+        if (initializing) return;
+        initializing = true; error = null;
+        try { pending = await Store.ReadAsync(userId, TenantId, Kind); ready = true; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { initializing = false; }
+    }
+    private async Task FileChanged(InputFileChangeEventArgs args)
+    {
+        if (confirming || pending is not null) return;
+        var current = ++version;
+        fileWork.Cancel(); fileWork.Dispose(); fileWork = new();
+        var ct = fileWork.Token;
+        preview = null; csv = null; error = null; reading = true; previewing = false;
+        try
+        {
+            var file = args.File; fileName = file.Name;
+            if (!file.Name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("CSV dosyası seçin. Excel dosyasını CSV UTF-8 olarak kaydedin.");
+            if (file.Size is <= 0 or > 1048576) throw new InvalidOperationException("Dosya boş olmamalı ve en fazla 1 MiB olmalıdır.");
+            await using var stream = file.OpenReadStream(1048576, ct);
+            using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
+            var text = await reader.ReadToEndAsync(ct);
+            if (!disposed && current == version) csv = text;
+        }
+        catch (DecoderFallbackException) { if (current == version) error = "Dosya geçerli UTF-8 değil. CSV UTF-8 olarak kaydedip yeniden seçin."; }
+        catch (JSException) { if (current == version) error = "Dosya okunamadı. Yeniden seçin."; }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { if (current == version) error = ex is InvalidOperationException ? ex.Message : "Dosya okunamadı. Yeniden seçin."; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { if (current == version) reading = false; }
+    }
+    private async Task Preview()
+    {
+        if (csv is null || reading || previewing || confirming) return;
+        var current = version; var ct = fileWork.Token;
+        previewing = true; error = null; preview = null;
+        try
+        {
+            var response = await Api.PostAsync<CardImportPreview>($"api/v1/tenants/{TenantId}/card-imports/{Kind}/preview", new { csv }, ct);
+            if (!disposed && current == version)
+            {
+                preview = response;
+                if (response.Token is { Length: > 2000000 }) { preview = response with { Token = null }; error = "Önizleme boyutu çok büyük. Dosyayı daha küçük parçalara bölüp yeniden önizleyin."; }
+            }
+        }
+        catch (ApiException ex) { if (current == version) error = ex.Message; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { if (current == version) previewing = false; }
+    }
+    private async Task Confirm()
+    {
+        if (confirming || !ready || (pending is null && !CanConfirm)) return;
+        confirming = true; error = null;
+        try
+        {
+            if (pending is null)
+            {
+                // The API's clock and protected token decide expiry, including replay after expiry.
+                var token = preview!.Token!;
+                pending = await Store.ReserveAsync(userId, TenantId, new(Guid.NewGuid(), Kind, token, preview.Rows.Count, fileName));
+                if (pending.Token != token) return;
+            }
+            var draft = pending;
+            try
+            {
+                var completed = await Api.PostWithKeyAsync<CardImportResult>($"api/v1/tenants/{TenantId}/card-imports/{Kind}/confirm", new { draft.Token }, draft.Key);
+                await Store.ClearAsync(userId, TenantId, draft);
+                pending = null; preview = null; csv = null; result = completed;
+                if (!disposed) await Imported.InvokeAsync(completed);
+            }
+            catch (ApiException ex)
+            {
+                error = ex.Message;
+                if (ex.Code == "import_changed" || ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound or HttpStatusCode.RequestEntityTooLarge)
+                {
+                    await Store.ClearAsync(userId, TenantId, draft); pending = null; preview = null;
+                    if (ex.Code == "import_changed") error += " Hiçbir satır kaydedilmedi. Dosyayı yeniden önizleyin.";
+                }
+                else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Aktarımın sonucu doğrulanamadı. Aynı isteği kontrol edin; yeni bir aktarım başlatmayın.";
+            }
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { confirming = false; }
+    }
+    private async Task Template()
+    {
+        if (templateBusy) return;
+        templateBusy = true; error = null;
+        try { await Downloads.DownloadAsync($"api/v1/tenants/{TenantId}/card-imports/{Kind}/template", Kind == "products" ? "urun-sablonu.csv" : "cari-sablonu.csv", lifetime.Token); }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (JSException) { error = "Dosya indirilemedi. Yeniden deneyin."; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { templateBusy = false; }
+    }
+    private static string StorageMessage(Exception ex) => ex is InvalidOperationException ? ex.Message : "Güvenli tekrar için tarayıcı oturum depolaması gerekli. Depolamaya izin verip yeniden deneyin.";
+    public void Dispose() { disposed = true; fileWork.Cancel(); fileWork.Dispose(); lifetime.Cancel(); lifetime.Dispose(); }
+}

@@ -11,4 +11,6 @@ builder.Services.AddScoped(_ => new HttpClient { BaseAddress = new Uri(new Uri(b
 builder.Services.AddScoped<ApiClient>();
 builder.Services.AddScoped<WorkspaceSession>();
 builder.Services.AddScoped<StockCountPendingStore>();
+builder.Services.AddScoped<CardImportPendingStore>();
+builder.Services.AddScoped<CsvDownloads>();
 await builder.Build().RunAsync();
