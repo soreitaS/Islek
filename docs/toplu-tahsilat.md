@@ -2,6 +2,8 @@
 
 **Cariler → cari detayı → Toplu tahsilat** üzerinden bir müşteriden alınan tek ödemeyi birden fazla satışa ve müşteri devir bakiyesine dağıtabilirsiniz. İşletme sahibi kullanır; kasiyerin kendi satışlarına erişim sınırı korunur. Genel Müşteri ve yalnız tedarikçi kartları bu akışta kullanılmaz.
 
+Blazor arayüzünde de `http://localhost:5289/ui/parties` → **Detay → Toplu tahsilat** yoluyla kullanılabilir. Mevcut API ve ortak bekleyen işlem alanı kullanılır; UI geçişi için yeni migration gerekmez.
+
 ## Kullanım
 
 1. **Toplu tahsilat** ekranını açın. Açık satışlar ve pozitif müşteri devri, belge tarihine göre eskiden yeniye listelenir.
@@ -66,3 +68,5 @@ Başarı ilk kayıtta `201`, aynı komut tekrarında `200`; değişmiş/kapalı/
 Migration: `AddCustomerCollections`. `python3 scripts/dev-db.py migrate` ardından API yeniden başlatılır. Test: `python3 scripts/dev-db.py test`; arayüz: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --collections-only`.
 
 Bu adımla cari devir ve toplu tahsilat paketi tamamlandı. Geliştirme sırasındaki sonraki paket **müşteriye son satış fiyatını gösterme ve geçmiş satıştan yeni sepet oluşturma**, ardından fiyat kontrolü/önerisidir.
+
+Blazor doğrulaması: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`. Kısmi satış/devir dağılımı, hesap/yöntem eşleştirmesi, değişmiş borcun atomik reddi, kesinti sonrası aynı komutla kurtarma, geçmiş ve 100 kalem sınırı bu akışta kontrol edilir. Dağıtım satırındaki **Satışı aç** Blazor satış ayrıntısını açar. Satış sonrası tahsilat/iade ve paylaşım işlemleri mevcut Satışlar arayüzündedir.

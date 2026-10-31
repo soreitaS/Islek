@@ -2,6 +2,8 @@
 
 İşletme sahibi **Cariler → Detay → Cari ekstre** yolundan seçilen carinin satış, tahsilat, satış iadesi, para iadesi, mal girişi ve tedarikçi ödeme hareketlerini tek listede görebilir. Çalışanların ekstre erişimi yoktur. Ekstre veriyi okur; ödeme, mahsup veya stok hareketi oluşturmaz.
 
+Blazor arayüzünde de `http://localhost:5289/ui/parties` üzerinden **Detay → Cari ekstre** açılır. Cari devir kaydı ve toplu tahsilat da Blazor’a taşındı.
+
 Rider’da uygulama çalışıyorsa **Stop → Run** yapın. Ekstre mevcut hareketleri okur. Satış iadeleri için `AddSaleReturns`, `AddSaleRefunds` ve `AddSupplierPayments` migration’ları uygulanmış olmalıdır.
 
 ## Kullanım ve bakiyeler
@@ -11,7 +13,7 @@ Rider’da uygulama çalışıyorsa **Stop → Run** yapın. Ekstre mevcut harek
 - Satış, müşteriye para iadesi ve tedarikçi ödemesi **borç (+)**, müşteriden tahsilat **alacak (-)**, satış iadesi ve tedarikçiden mal girişi **alacak (-)** sütununa yazılır. Tutarlar TRY ve KDV dahil belge toplamlarıdır.
 - **Pozitif net bakiye** cariden alacağınız, **negatif net bakiye** cariye borcunuzdur. Sıfır bakiye kapalıdır.
 - Tarih aralığında hareket bulunmasa da devreden bakiye korunur. Tamamen hareketsiz caride tüm tutarlar sıfırdır.
-- Liste eskiden yeniye işlem tarihi, ardından UTC kayıt zamanı ve hareket UUID’siyle sıralanır. Geçmiş tarihli bir belge sonradan girilmişse işlem tarihine göre yerine yerleşir. Stok maliyetinin kayıt sırası politikası değişmez.
+- Liste eskiden yeniye işlem tarihi, aynı gündeki devirler önce, ardından UTC kayıt zamanı ve hareket UUID’siyle sıralanır. Geçmiş tarihli bir belge sonradan girilmişse işlem tarihine göre yerine yerleşir. Stok maliyetinin kayıt sırası politikası değişmez.
 - Sayfalar 50 hareket gösterir. **Önceki/Sonraki** ile devam edilir. Dönem toplamları tüm dönemi kapsar; sonraki sayfaya önceki hareketlerden oluşan bakiye devredilir. İlk 100 hareketle kesilmez.
 
 Örnek: yalnızca müşteri olan cariye **240 TL satış**, ardından **100 TL tahsilat** → satır bakiyeleri **240 → 140 TL**. Sadece tahsilat gününü seçerseniz dönem başı **240**, alacak **100**, dönem sonu **140** görünür.
@@ -39,7 +41,7 @@ Yanıt alanları:
 - `openingBalance`, `debitTotal`, `creditTotal`, `closingBalance`: tüm seçilen dönem için hesaplanır.
 - `pageOpeningBalance`: dönem başı + bu sayfadan önceki dönem hareketleri.
 - `totalCount`, `offset`, `limit`, `hasMore`, `entries`.
-- Her satırda `movementId`, `documentId`, `documentNumber`, `type` (`Sale`, `Payment`, `GoodsReceipt`), `operationDate`, `recordedAtUtc`, `reference`, `relatedSaleNumber`, `paymentMethod`, işaretli `amount`, pozitif `debit`/`credit` ve kümülatif `balance`.
+- Her satırda `movementId`, `documentId`, `documentNumber`, `type` (`Sale`, `Payment`, `GoodsReceipt`, `SaleReturn`, `SaleRefund`, `SupplierPayment`, `PurchaseReturn`, `SupplierRefund`, `OpeningBalance`, `CustomerCollection`), `operationDate`, `recordedAtUtc`, `reference`, `relatedSaleNumber`, `relatedReceiptNumber`, `paymentMethod`, işaretli `amount`, pozitif `debit`/`credit` ve kümülatif `balance`.
 
 Önceki sayfa dahil son satır bakiyesiyle devam edilir. Offset toplam hareketi geçerse satırlar boş, `pageOpeningBalance` dönem sonuna eşittir. Tarih aralığı ters veya sayfalama/tarih biçimi geçersizse 400; girişsiz 401, yetkisiz 403, mevcut işletmede olmayan cari 404 döner. Boş ama mevcut cari 200 döner.
 

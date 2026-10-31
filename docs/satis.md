@@ -6,6 +6,8 @@
 
 İşletme sahibi çok satırlı satış kaydedebilir. Satış, negatif stok hareketi, pozitif müşteri borcu ve `SalePosted.v1` outbox olayı aynı PostgreSQL transaction’ında oluşur. Veresiye satış tüm tutarı borç kaydeder; satış detayından kısmi/tam tahsilat alınabilir. Peşin satışta tam tahsilat ve seçilen hesap hareketi de aynı transaction içinde oluşur. Satış detayından [kısmi/tam iade](satis-iadesi.md) yapılabilir. İsimsiz peşin satış için Genel Müşteri desteği hazırdır. Satır iskontosu, karma ödeme ve sepet taslağı hazırdır; resmi fatura sonraki kapsamdır. [Tahsilat rehberi](tahsilat.md). Employee stok miktarını okuyabilir. Cashier kendi satışlarını okuyup verilen satış izinleriyle işlem yapabilir; toplam cari borçlar işletme sahibine açıktır. [Kasiyer yetkileri](kasiyer-yetkileri.md).
 
+Blazor satış listesi ve yeni satış ekranı `http://localhost:5289/ui/sales` altında çalışır. Çok satırlı veresiye/peşin satış, Genel Müşteri, satır iskontosu ve karma ödeme desteklenir. **Diğer satış işlemleri** mevcut satış arayüzüne döner; barkod/kamera Blazor’da da kullanılabilir; fiyat hafızası ve satış sonrası işlemler sırayla taşınacaktır. Blazor sepet taslakları otomatik saklanır; X/Escape korur, **Beklet ve yeni satış** boş form açar, **Sepetler** geri yükleme/silme sunar; sonucu belirsiz gönderilmiş satışlar **Satış sonucunu kontrol et** ile aynı komut üzerinden kurtarılır.
+
 ## Arayüzden deneme
 
 ```sh

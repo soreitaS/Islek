@@ -2,6 +2,8 @@
 
 İşletme sahibi **Satışlar → Yeni satış** ekranında kaydedilmemiş sepetini bu tarayıcıda saklayabilir. Taslak satış değildir; stok, cari, kasa/POS/banka hareketi oluşturmaz ve stok ayırmaz.
 
+Blazor arayüzünde de `http://localhost:5289/ui/sales` → **Sepetler / Yeni satış** yoluyla kullanılabilir. Aynı `DraftStore` ve saklama alanı kullanılır. Blazor doğrulaması: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`.
+
 ## Kullanım
 
 - Ürün, müşteri veya açıklama girdikçe sepet otomatik saklanır. **Sepet adı** isteğe bağlıdır; örneğin Tezgâh 2 yazılabilir. Durum satırında kaydedildiği veya kaydedilemediği görünür.

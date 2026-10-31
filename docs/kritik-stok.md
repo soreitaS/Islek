@@ -1,5 +1,7 @@
 # Kritik stok seviyesi ve stok uyarıları
 
+31 Ekim 2026: Blazor `/ui/` ürünler ekranında da **Tüm uyarılar**, **Azalan stoklar** ve **Stoğu tükenenler** vardır. Uyarılar ilk kart sayfasıyla sınırlı değildir; sunucudan tüm aktif ürünler için okunur ve sayfalanır. [Blazor dönüşümü](blazor-donusumu.md).
+
 Ürün oluştururken **Minimum stok seviyesi (isteğe bağlı)** alanını doldurun veya mevcut üründe **Ürünler → Detay → Kritik stok seviyesi** açın. Seviyeyi yalnızca işletme sahibi değiştirebilir. Çalışanlar minimum seviyeyi, stok durumunu ve uyarıları okuyabilir.
 
 Yeni kurulumda `python3 scripts/dev-db.py migrate`, mevcut yerel uygulamada **Rider → Stop → Run** ve tarayıcı yenileme kullanılır. `AddMinimumStock`, ürünlere nullable `minimum_stock_quantity` alanı ekler; eski ürünlerin minimum seviyesi başlangıçta boş kalır.

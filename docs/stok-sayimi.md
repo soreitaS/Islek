@@ -1,5 +1,7 @@
 # Stok sayımı ve düzeltme
 
+31 Ekim 2026: Blazor `/ui/` arayüzünde de **Ürünler → Detay → Stok sayımı** ve **Stok hareketleri → Stok sayımı** kullanılabilir. Sonucu belirsiz isteklerde ürün listesindeki **Sayım sonucunu kontrol et** düğmesi aynı anahtarla kurtarma sağlar; depolama kapalıysa yeni istek gönderilmez. [Blazor dönüşümü](blazor-donusumu.md).
+
 İşletme sahibi **Ürünler → Detay → Stok sayımı** yolundan rafta saydığı toplam miktarı kaydeder. **Stok hareketleri** ekranından da sayım açılabilir. Sistem miktarı ile sayılan miktar arasındaki fark yeni stok hareketi olur; eski hareketler değiştirilmez. Cari borç, tahsilat veya ödeme oluşmaz.
 
 Yerel migration `AddStockCounts`, `python3 scripts/dev-db.py migrate` ile uygulanır. Rider’da uygulama açıksa **Stop → Run** yapıp tarayıcıyı yenileyin.

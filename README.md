@@ -1,5 +1,7 @@
 # İşlek
 
+**Blazor WebAssembly dönüşümü başladı:** ayrı `Islek.Web` projesindeki kayıt/giriş, işletme seçimi, ürün ekleme/düzenleme, fiyat/arşiv yönetimi, barkod, kritik stok seviyesi, ürün/stok geçmişi, stok sayımı/düzeltme, stok uyarıları, ürün/cari CSV aktarımı, cari kartı/iletişim/ekstre, devir bakiyesi, toplu tahsilat, satış listesi/oluşturma, sepet taslakları ve barkod/kamera ekranları API çalışırken `http://localhost:5289/ui/` adresinde açılır. Mevcut tam arayüz `/` adresinde çalışmaya devam eder. [Çalıştırma, dosya yapısı ve geçiş sırası](docs/blazor-donusumu.md).
+
 **Vade takibi** hazır: yeni satışa isteğe bağlı vade tarihi eklenir; **Satışlar → Vade takibi** ve genel bakış kartları geciken, bugün vadesi gelen, yaklaşan ve vadesiz alacakları kalan tutarlarıyla gösterir. Tahsilat ve iadeler listeye yansır. Satış detayından gerekçeli vade atama/değiştirme/kaldırma ve kullanıcı izli geçmiş hazırdır. [Vade rehberi](docs/vade-takibi.md).
 
 Küçük işletmeler için telefon kullanımına uygun satış, stok ve cari hesap uygulaması.

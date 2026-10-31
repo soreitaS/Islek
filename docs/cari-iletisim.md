@@ -1,5 +1,7 @@
 # Cari iletişim bilgileri
 
+31 Ekim 2026: Cari listesi, ekleme, detay ve iletişim düzenleme Blazor `/ui/parties` arayüzünde de hazırdır. Mevcut tasarım, sürüm kontrolü, atomik doğrulama ve Genel Müşteri kısıtı korunur. [Blazor geçiş rehberi](blazor-donusumu.md).
+
 **Cariler → Cari ekle** ekranında isteğe bağlı **Telefon** ve **E-posta** alanları bulunur. Mevcut cariler için **Cariler → Detay → İletişim bilgilerini düzenle** yolunu kullanın. Alanı boş bırakarak kayıtlı bilgiyi kaldırabilirsiniz. İki alan birlikte kaydedilir; geçersiz bir alan varsa hiçbiri değiştirilmez.
 
 İşletme sahibi oluşturabilir/düzenleyebilir. Çalışan, diğer cari bilgileri gibi iletişim bilgilerini okuyabilir; düzenleyemez. Eski carilerin alanları boş kalır. Aynı numara veya e-posta farklı carilerde kullanılabilir.

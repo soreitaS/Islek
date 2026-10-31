@@ -1,5 +1,7 @@
 # CSV ile ürün ve cari içe aktarma
 
+31 Ekim 2026: Bu işlemler Blazor’da da **Ürünler → CSV içe/dışa aktar** ve **CSV aktarımı → Ürünler / Cariler** üzerinden kullanılabilir. [Blazor kullanım ve kurtarma akışı](blazor-donusumu.md#csv-içedışa-aktarma-31-ekim-2026).
+
 Mevcut kartları aynı düzende almak için **Ürünler / Cariler → CSV dışa aktar** kullanılabilir. [Dışa aktarma ve geri yükleme kuralları](csv-disa-aktarma.md).
 
 İşletme sahibi **Ürünler → CSV içe aktar** ile ürünleri, **Cariler → CSV içe aktar** ile müşteri/tedarikçileri aktarabilir. Çalışanlar bu işlemi kullanamaz.

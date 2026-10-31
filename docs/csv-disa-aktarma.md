@@ -1,5 +1,7 @@
 # Ürün ve cari CSV dışa aktarma
 
+31 Ekim 2026: Bu işlemler Blazor’da da **Ürünler → CSV içe/dışa aktar** ve **CSV aktarımı → Ürünler / Cariler** üzerinden kullanılabilir. [Blazor kullanım ve kurtarma akışı](blazor-donusumu.md#csv-içedışa-aktarma-31-ekim-2026).
+
 İşletme sahibi **Ürünler → CSV dışa aktar** veya **Cariler → CSV dışa aktar** düğmesini kullanır. Ürünler `urunler.csv`, cariler `cariler.csv` adıyla indirilir. Telefon ve masaüstünde aynı düğme kullanılır. Dosya hazırlanırken düğme bekler; indirme başarısız olursa hata gösterilir ve tekrar denenebilir.
 
 ## Dosyanın kapsamı
