@@ -1,0 +1,166 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject PartyOpeningPendingStore Store
+@using Microsoft.JSInterop
+@using System.Net
+
+<UiDialog Title="@(showStatement ? "Cari ekstre" : pending is not null ? "Cari devir sonucunu kontrol et" : "Cari devir bakiyesi")" Description="@(pending?.PartyName ?? (party is null ? "Cari devir ve düzeltmeleri" : $"{party.Code} · {party.Name}"))" Class="@(showStatement ? "statement-modal" : null)" Busy="busy" Closed="Closed">
+    @if (showStatement && party is not null)
+    {
+        <PartyStatementView TenantId="TenantId" PartyId="party.Id" BackText="Devir bakiyesine dön" Back="() => showStatement = false" />
+    }
+    else
+    {
+        @if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p></div> }
+        @if (notice is not null) { <div class="modal-body"><p class="form-notice" role="status">@notice</p></div> }
+        @if (loading) { <div class="modal-body"><p role="status">Devir bilgileri yükleniyor…</p></div> }
+        else if (pending is { } draft)
+        {
+            <div class="modal-body"><p>Önceki isteğin sonucu henüz doğrulanmadı. Aynı isteği kontrol etmek bakiyeyi ikinci kez eklemez.</p>
+                <dl class="details-list"><div><dt>Cari</dt><dd>@draft.PartyName</dd></div><div><dt>Devir türü / yönü</dt><dd>@SideName(draft.Payload.Side) · @Meaning(draft.Payload.Side, draft.Payload.Balance)</dd></div><div><dt>Devir tutarı</dt><dd>@Money(Math.Abs(draft.Payload.Balance))</dd></div><div><dt>Devir tarihi</dt><dd>@draft.Payload.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Açıklama</dt><dd>@draft.Payload.Reason</dd></div></dl>
+            </div><footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Kapat</button><button class="button" disabled="@busy" @onclick="Retry">@(busy ? "Kontrol ediliyor…" : "Kaydı kontrol et / tekrar dene")</button></footer>
+        }
+        else if (state is null || party is null || needsReview)
+        {
+            <div class="modal-body"><button class="button secondary" @onclick="Initialize">Güncel devir bilgisini yükle</button><p class="muted small">Güncel kaydı yükledikten sonra tutar ve açıklamayı yeniden kontrol edin.</p></div>
+            <footer class="modal-footer"><button class="button secondary" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+        }
+        else
+        {
+            <div class="modal-body"><p>Yalnız uygulamaya daha önce kaydedilmemiş geçmiş bakiyeyi girin. Devir satış, alış, gelir/gider veya kasa hareketi oluşturmaz.</p><p class="muted small">Müşteri ve tedarikçi devirleri ayrı tutulur. Sonraki düzeltmeler önceki kaydı silmez; ilk tarihe yalnız tutar farkı eklenir. Devir tarihi bu roldeki ilk kayıtlı işlemden sonra olamaz.</p>
+                @foreach (var previous in new[] { state.Customer, state.Supplier }.OfType<PartyOpeningEntry>())
+                {
+                    <article class="receipt-line"><strong>@SideName(previous.Side) devri · @previous.Revision. sürüm</strong><p>@Meaning(previous.Side, previous.Balance): @Money(Math.Abs(previous.Balance)) · @previous.OperationDate.ToString("dd.MM.yyyy")</p></article>
+                }
+            </div>
+            <EditForm Model="input" OnValidSubmit="Submit" @key="input"><fieldset class="blazor-form-fields" disabled="@(busy || historyBusy)"><legend class="sr-only">Cari devir bilgileri</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+                <div class="field"><label for="opening-side">Devir türü</label><InputSelect id="opening-side" @bind-Value="input.Side" @bind-Value:after="ChangeSide">@if (party.IsCustomer) { <option value="Customer">Müşteri</option> }@if (party.IsSupplier) { <option value="Supplier">Tedarikçi</option> }</InputSelect></div>
+                <div class="field"><label for="opening-direction">Bakiye yönü</label><InputSelect id="opening-direction" @bind-Value="input.Direction"><option value="1">@(input.Side == "Customer" ? "Müşteriden alacağımız" : "Tedarikçiye borcumuz")</option><option value="-1">@(input.Side == "Customer" ? "Müşteriye borcumuz / avans" : "Tedarikçideki alacağımız / avans")</option></InputSelect></div>
+                <div class="field"><label for="opening-amount">Devir tutarı (₺)</label><InputNumber id="opening-amount" @bind-Value="input.Amount" min="0" max="1000000000" step="0.01" /><small>Yeni kayıtta 0’dan büyük tutar girin. Önceki devri sıfırlamak için düzeltmede 0 kullanılabilir.</small></div>
+                <div class="field"><label for="opening-date">Devir tarihi</label><InputDate id="opening-date" @bind-Value="input.OperationDate" disabled="@(input.Previous is not null)" min="2000-01-01" max="@today.ToString("yyyy-MM-dd")" />@if (input.Previous is not null) { <small>Düzeltmede ilk devir tarihi korunur.</small> }</div>
+                <div class="field"><label for="opening-reason">Devir / düzeltme açıklaması</label><InputTextArea id="opening-reason" @bind-Value="input.Reason" maxlength="500" placeholder="Örn. Eski defterden aktarılan bakiye" /></div>
+                <p class="receipt-preview" role="status">@(input.Balance is { } balance ? $"Ekstreye eklenecek fark: {Money((balance - (input.Previous?.Balance ?? 0)) * (input.Side == "Customer" ? 1 : -1))}. Mevcut satış/alış tutarları değişmez." : "Geçmişten gelen toplam devir tutarını girin.")</p>
+                <p class="muted small">Devir, bu kaleme tahsil edilmiş toplamın altına indirilemez.</p>
+            </div><footer class="modal-footer"><button class="button secondary" type="button" @onclick="() => Closed.InvokeAsync()">Vazgeç</button><button class="button" type="submit">@(busy ? "Kaydediliyor…" : "Devri kaydet")</button></footer></fieldset></EditForm>
+            <section class="modal-body"><h3>Devir geçmişi</h3>
+                @if (historyError is not null) { <p class="form-error" role="alert">@historyError</p><button class="button secondary compact" disabled="@historyBusy" @onclick="() => LoadHistory(requestedOffset)">Geçmişi yeniden yükle</button> }
+                @if (historyBusy) { <p role="status">Devir geçmişi yükleniyor…</p> }
+                else if (history is { } list)
+                {
+                    @foreach (var entry in list.Entries)
+                    {
+                        <article class="receipt-line" @key="entry.Id"><strong>@entry.Number · @SideName(entry.Side) · @entry.Revision. sürüm</strong><p>@Meaning(entry.Side, entry.Balance): @Money(Math.Abs(entry.Balance)) · Ekstreye fark: @Money(entry.MovementAmount)</p><p>@entry.OperationDate.ToString("dd.MM.yyyy") · @entry.CreatedByName · @entry.RecordedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm", CultureInfo.GetCultureInfo("tr-TR"))</p><p>@entry.Reason</p></article>
+                    }
+                    @if (list.Entries.Count == 0) { <p>Henüz devir kaydı yok.</p> }
+                    <div class="statement-pagination"><span>@list.TotalCount kayıt</span><div><button class="button secondary compact" disabled="@(busy || list.Offset == 0)" @onclick="() => LoadHistory(Math.Max(0, list.Offset - list.Limit))">Önceki</button><button class="button secondary compact" disabled="@(busy || !list.HasMore)" @onclick="() => LoadHistory(list.Offset + list.Limit)">Sonraki</button></div></div>
+                }
+                <button class="button secondary" disabled="@(busy || historyBusy)" @onclick="() => showStatement = true">Cari ekstreyi aç</button>
+            </section>
+        }
+    }
+</UiDialog>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid PartyId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private Guid userId, activePartyId;
+    private PartyInfo? party;
+    private PartyOpeningState? state, history;
+    private PartyOpeningInput input = new();
+    private PendingPartyOpening? pending;
+    private DateOnly today;
+    private bool busy, loading, historyBusy, needsReview, showStatement, disposed;
+    private int requestedOffset;
+    private string? error, historyError, notice, preferredSide;
+    private static string Money(decimal value) => (value < 0 ? "-₺" : "₺") + Math.Abs(value).ToString("N2", CultureInfo.GetCultureInfo("tr-TR"));
+    private static string SideName(string side) => side == "Customer" ? "Müşteri" : "Tedarikçi";
+    private static string Meaning(string side, decimal balance) => balance == 0 ? "Bakiye kapalı" : side == "Customer" ? balance > 0 ? "Müşteriden alacağımız" : "Müşteriye borcumuz / avans" : balance > 0 ? "Tedarikçiye borcumuz" : "Tedarikçideki alacağımız / avans";
+    protected override async Task OnInitializedAsync() { userId = Session.User!.UserId; activePartyId = PartyId; await Initialize(); }
+    private async Task Initialize()
+    {
+        if (loading || disposed) return;
+        var ct = lifetime.Token;
+        loading = true; error = null; state = history = null; historyError = null;
+        try
+        {
+            pending = await Store.ReadAsync(userId, TenantId);
+            if (pending is not null) return;
+            party = await Api.GetAsync<PartyInfo>($"api/v1/tenants/{TenantId}/parties/{activePartyId}", ct);
+            if (party.IsGeneralCustomer) { error = "Genel Müşteri için devir kaydedilemez."; return; }
+            state = await Api.GetAsync<PartyOpeningState>($"api/v1/tenants/{TenantId}/parties/{activePartyId}/opening-balances?limit=25", ct);
+            today = await Store.TodayAsync();
+            history = state; requestedOffset = 0;
+            ResetInput(preferredSide == "Supplier" && party.IsSupplier ? "Supplier" : party.IsCustomer ? "Customer" : "Supplier"); needsReview = false;
+        }
+        catch (ApiException ex) { state = null; error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { state = null; error = StorageMessage(ex); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private void ChangeSide() => ResetInput(input.Side);
+    private void ResetInput(string side)
+    {
+        preferredSide = side;
+        var previous = side == "Customer" ? state!.Customer : state!.Supplier;
+        input = new() { Side = side, Direction = previous?.Balance < 0 ? "-1" : "1", Amount = previous is null ? null : Math.Abs(previous.Balance), OperationDate = previous?.OperationDate ?? today, Previous = previous, Today = today };
+    }
+    private async Task LoadHistory(int offset)
+    {
+        if (busy || historyBusy) return;
+        requestedOffset = offset; historyBusy = true; historyError = null; history = null;
+        try { history = await Api.GetAsync<PartyOpeningState>($"api/v1/tenants/{TenantId}/parties/{activePartyId}/opening-balances?offset={offset}&limit=25", lifetime.Token); }
+        catch (ApiException ex) { historyError = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { historyBusy = false; }
+    }
+    private async Task Submit()
+    {
+        if (busy || historyBusy || loading || needsReview || state is null || party is null || pending is not null) return;
+        busy = true; error = notice = null;
+        try
+        {
+            var request = new PartyOpeningRequest(input.Side, input.Balance!.Value, input.Previous?.OperationDate ?? input.OperationDate!.Value, input.Previous?.Revision ?? 0, input.Reason.Trim());
+            var candidate = new PendingPartyOpening(Guid.NewGuid(), party.Id, party.Name, request);
+            pending = await Store.ReserveAsync(userId, TenantId, candidate);
+            if (pending.Key != candidate.Key) return;
+            await SendPending();
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Retry()
+    {
+        if (busy || pending is null) return;
+        busy = true; error = null;
+        try { await SendPending(); }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task SendPending()
+    {
+        var draft = pending!;
+        activePartyId = draft.PartyId; preferredSide = draft.Payload.Side;
+        try
+        {
+            var posted = await Api.PostWithKeyAsync<PartyOpeningEntry>($"api/v1/tenants/{TenantId}/parties/{draft.PartyId}/opening-balances", draft.Payload, draft.Key);
+            await Store.ClearAsync(userId, TenantId, draft);
+            pending = null; activePartyId = posted.PartyId; notice = $"{posted.Number} · Cari devir bakiyesi kaydedildi.";
+            await Initialize();
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Message;
+            if (ex.Code == "party_opening_changed" || ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound)
+            {
+                await Store.ClearAsync(userId, TenantId, draft);
+                pending = null; state = history = null; needsReview = true;
+            }
+            else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Devir kaydının sonucu doğrulanamadı. Yeni devir oluşturmayın; aynı kaydı kontrol edin.";
+        }
+    }
+    private static string StorageMessage(Exception ex) => ex is InvalidOperationException ? ex.Message : "Güvenli devir kaydı için tarayıcı oturum depolaması gerekli. Depolamaya izin verip yeniden deneyin; bekleyen kayıt silinmedi.";
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

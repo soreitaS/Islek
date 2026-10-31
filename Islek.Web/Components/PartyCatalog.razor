@@ -1,10 +1,13 @@
 @implements IDisposable
 @inject ApiClient Api
 @inject WorkspaceSession Session
+@inject PartyOpeningPendingStore OpeningStore
 @using Microsoft.JSInterop
 
 <div class="page-heading"><div><h1>Cariler</h1><p>Müşterilerini ve tedarikçilerini aynı yerden yönet.</p></div><div class="heading-actions"><button class="icon-button" disabled="@loading" @onclick="Load" aria-label="Yenile"><UiIcon Name="refresh" /></button>@if (Membership.IsOwner) { <CardCsvActions TenantId="Membership.TenantId" Kind="parties" Imported="Imported" /><button class="button" @onclick="() => showCreate = true"><UiIcon Name="plus" />Cari ekle</button> }</div></div>
 @if (!Membership.IsOwner) { <div class="read-only-note"><UiIcon Name="shield" /><span>Kartları görüntüleyebilirsin. Yeni kart eklemek için işletme sahibinle görüş.</span></div> }
+@if (pendingError is not null) { <p class="form-error" role="alert">@pendingError</p> }
+@if (pendingOpening is not null && Membership.IsOwner) { <p class="form-notice">Sonucu kontrol bekleyen cari devir kaydı var. <button class="text-button" @onclick="RecoverOpening">Devir sonucunu kontrol et</button></p> }
 @if (notice is not null) { <p class="form-notice" role="status">@notice</p> }
 @if (error is not null) { <p class="form-error" role="alert">@error</p> }
 <div class="list-toolbar"><div class="search-box"><UiIcon Name="search" /><label class="sr-only" for="party-search">Cariler içinde ara</label><input id="party-search" type="search" placeholder="Cari adı, kodu, telefon veya e-posta ara…" autocomplete="off" @bind="search" @bind:event="oninput" /></div><div class="filter-tabs" aria-label="Cariler filtresi">@foreach (var tab in Filters) { <button type="button" class="@(filter == tab.Key ? "active" : "")" @onclick="() => filter = tab.Key" aria-pressed="@(filter == tab.Key)">@tab.Title</button> }</div></div>
@@ -35,6 +38,7 @@ else
 @if (showCreate && Membership.IsOwner) { <PartyCreateForm TenantId="Membership.TenantId" Closed="() => showCreate = false" Saved="Created" /> }
 @if (details is { } selected) { <PartyDetails @key="selected" TenantId="Membership.TenantId" PartyId="selected" IsOwner="Membership.IsOwner" Closed="() => details = null" Changed="Updated" /> }
 
+@if (recoverOpening is { } openingParty && Membership.IsOwner) { <PartyOpeningDialog TenantId="Membership.TenantId" PartyId="openingParty" Closed="() => recoverOpening = null" /> }
 
 
 @code {
@@ -45,11 +49,13 @@ else
     private List<PartyInfo> parties = [];
     private bool loading = true, loadingMore, hasMore, showCreate, disposed;
     private string search = "", filter = "all";
-    private Guid? details;
+    private Guid? details, recoverOpening;
+    private PendingPartyOpening? pendingOpening;
+    private string? pendingError;
     private string? error, notice;
     private IEnumerable<PartyInfo> Filtered => parties.Where(p => (filter == "all" || filter == "customer" && p.IsCustomer || filter == "supplier" && p.IsSupplier) && Fold($"{p.Name} {p.Code} {p.Phone} {p.Email}").Contains(Fold(search.Trim()), StringComparison.Ordinal));
     private static string Fold(string value) => string.Concat(value.ToLower(Turkish).Normalize(System.Text.NormalizationForm.FormD).Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)).Replace('ı', 'i');
-    protected override async Task OnInitializedAsync() { await Load(); }
+    protected override async Task OnInitializedAsync() { OpeningStore.Changed += PendingChanged; await Load(); }
     private async Task Load()
     {
         if (loadingMore) return;
@@ -58,6 +64,7 @@ else
         catch (ApiException ex) { error = ex.Message; }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         finally { loading = false; }
+        await RefreshPending();
     }
     private async Task More()
     {
@@ -89,5 +96,13 @@ else
         var index = parties.FindIndex(p => p.Id == party.Id);
         if (index >= 0) parties[index] = party;
     }
-    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+    private void RecoverOpening() { if (pendingOpening is not null) { details = null; recoverOpening = pendingOpening.PartyId; } }
+    private void PendingChanged() { if (!disposed) _ = InvokeAsync(async () => { await RefreshPending(); if (!disposed) StateHasChanged(); }); }
+    private async Task RefreshPending()
+    {
+        if (!Membership.IsOwner || Session.User is null) return;
+        try { pendingOpening = await OpeningStore.ReadAsync(Session.User.UserId, Membership.TenantId); pendingError = null; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { pendingError = "Bekleyen devir kontrol edilemedi. Tarayıcı oturum depolamasını kontrol edin."; }
+    }
+    public void Dispose() { disposed = true; OpeningStore.Changed -= PendingChanged; lifetime.Cancel(); lifetime.Dispose(); }
 }
