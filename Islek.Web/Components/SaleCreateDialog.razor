@@ -22,7 +22,7 @@
     }
     else
     {
-        <div @ref="formHost"><EditForm Model="input" OnValidSubmit="Submit" @key="input"><fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">Satış bilgileri</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+        <div @ref="formHost"><EditForm Model="input" OnValidSubmit="Submit" @key="input"><fieldset class="blazor-form-fields" disabled="@(busy || barcodeBusy)"><legend class="sr-only">Satış bilgileri</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
             <div class="draft-status" role="status">@draftMessage</div>
             <div class="field"><label for="sale-draft-title">Sepet adı (isteğe bağlı)</label><input id="sale-draft-title" name="draftTitle" maxlength="100" value="@draftTitle" @onchange="TitleChanged" /></div>
             @if (restored)
@@ -37,6 +37,7 @@
             <div class="field"><label for="sale-settlement">Satış şekli</label><InputSelect id="sale-settlement" name="settlement" @bind-Value="input.Settlement" @bind-Value:after="SettlementChanged"><option value="Credit" disabled="@(!input.CanCredit || input.Customer == "general")">Veresiye · sonra tahsil et</option><option value="Immediate" disabled="@(!input.CanCollect)">Peşin · şimdi tahsil et</option></InputSelect></div>
             <div class="form-row"><div class="field"><label for="sale-date">İşlem tarihi</label><InputDate id="sale-date" name="operationDate" @bind-Value="input.OperationDate" min="2000-01-01" max="2100-12-31" /></div><div class="field"><label for="sale-reference">Açıklama / referans (isteğe bağlı)</label><InputText id="sale-reference" name="reference" @bind-Value="input.Reference" maxlength="200" /></div></div>
             @if (input.Settlement == "Credit") { <div class="field"><label for="sale-due-date">Vade tarihi (isteğe bağlı)</label><InputDate id="sale-due-date" name="dueDate" @bind-Value="input.DueDate" min="@input.OperationDate?.ToString("yyyy-MM-dd")" max="2100-12-31" /><small>Boş bırakırsanız satış vadesiz izlenir.</small></div> }
+            <SaleBarcode @ref="barcodeControl" TenantId="TenantId" Enabled="@(!busy && pending is null && ready)" AddProduct="AddBarcodeProduct" BusyChanged="value => barcodeBusy = value" />
             @foreach (var line in input.Lines)
             {
                 <fieldset class="receipt-line" data-receipt-line data-draft-catalog="@line.DraftCatalog" @key="line.Key"><legend>Ürün satırı</legend>
@@ -140,10 +141,11 @@
     }
     private async Task Submit()
     {
-        if (busy || loading || !ready || needsReview || pending is not null) return;
+        if (busy || barcodeBusy || loading || !ready || needsReview || pending is not null) return;
         busy = true; error = null;
         try
         {
+            if (barcodeControl is not null) await barcodeControl.StopAsync();
             var savedDraft = await FlushDraft();
             await RefreshReview();
             if (review.Errors.Count > 0 || review.Changes.Count > 0 && !reviewed) { error = "Güncel stok ve kart değişikliklerini kontrol edin; fiyatları uygulayın veya değişiklikleri onaylayın."; return; }

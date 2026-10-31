@@ -1,0 +1,135 @@
+@implements IAsyncDisposable
+@inject ApiClient Api
+@inject IJSRuntime JS
+@using Microsoft.JSInterop
+@using System.Net
+
+<section class="sale-barcode" aria-label="Barkodla ürün ekleme">
+    <div class="field"><label for="sale-barcode">Barkod</label><input @ref="barcodeInput" id="sale-barcode" type="text" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="Barkodu okutun veya yazın" @bind="code" @bind:event="oninput" disabled="@(searching || !Enabled || cameraToken is null)" /><small>Okuyucuyla okutun veya barkodu yazıp Enter’a basın. Aynı ürünü tekrar okutmak miktarı 1 artırır.</small></div>
+    <div class="heading-actions"><button class="button secondary compact" type="button" disabled="@(searching || !Enabled || cameraToken is null)" @onclick="() => Lookup(code)">Barkodla ekle</button><button class="button secondary compact" type="button" disabled="@(searching || cameraVisible || !Enabled || cameraToken is null)" @onclick="StartCamera" aria-expanded="@cameraVisible" aria-controls="barcode-camera-region">Kamerayla okut</button></div>
+    <div id="barcode-camera-region" hidden="@(!cameraVisible)"><video @ref="video" id="barcode-video" muted playsinline aria-label="Barkod kamera görüntüsü"></video><button class="button secondary compact" type="button" @onclick="StopCamera">Kamerayı kapat</button></div>
+    <p id="barcode-status" role="status" aria-live="polite">@status</p>
+</section>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public bool Enabled { get; set; } = true;
+    [Parameter, EditorRequired] public Func<ProductInfo, Task<string>> AddProduct { get; set; } = default!;
+    [Parameter] public EventCallback<bool> BusyChanged { get; set; }
+    private ElementReference barcodeInput, video;
+    private IJSObjectReference? cameraModule;
+    private DotNetObjectReference<SaleBarcode>? reference;
+    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenSource? lookup;
+    private string? cameraToken;
+    private string code = "", status = "Ürün kartında kayıtlı barkod kullanılır. Okutmak satış kaydetmez.";
+    private bool searching, cameraVisible, disposed;
+    private int generation;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            cameraModule = await JS.InvokeAsync<IJSObjectReference>("import", "/ui/js/barcode-camera.js");
+            if (disposed) { await cameraModule.DisposeAsync(); return; }
+            reference = DotNetObjectReference.Create(this);
+            cameraToken = await cameraModule.InvokeAsync<string>("attach", barcodeInput, video, reference);
+            if (disposed) { await cameraModule.InvokeVoidAsync("detach", cameraToken); return; }
+            StateHasChanged();
+        }
+        catch (JSException) { if (!disposed) { status = "Barkod alanı hazırlanamadı. Ürünü normal listeden seçebilir veya satış ekranını yeniden açabilirsiniz."; StateHasChanged(); } }
+    }
+    [JSInvokable] public Task BarcodeEntered(string value) => Lookup(value);
+    [JSInvokable] public Task CameraCode(string value) => Lookup(value);
+    [JSInvokable] public Task CameraStatus(string message)
+    {
+        if (disposed) return Task.CompletedTask;
+        status = message; return InvokeAsync(StateHasChanged);
+    }
+    [JSInvokable] public Task CameraState(bool visible)
+    {
+        if (disposed) return Task.CompletedTask;
+        cameraVisible = visible; return InvokeAsync(StateHasChanged);
+    }
+    [JSInvokable] public async Task PauseBarcode()
+    {
+        if (disposed) return;
+        await StopAsync(); status = "Kamera kapatıldı. Yeniden açabilir veya barkodu elle girebilirsiniz.";
+        await InvokeAsync(StateHasChanged);
+    }
+    private async Task Lookup(string value)
+    {
+        if (disposed || !Enabled || searching) return;
+        code = value;
+        var barcode = value.Trim();
+        if (barcode.Length is < 1 or > 128) { status = "1–128 karakter arasında bir barkod girin."; await InvokeAsync(StateHasChanged); return; }
+        await CloseCamera();
+        var token = ++generation;
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        lookup = cancellation; searching = true; status = "Barkod aranıyor…";
+        await BusyChanged.InvokeAsync(true); await InvokeAsync(StateHasChanged);
+        try
+        {
+            var product = await Api.GetAsync<ProductInfo>($"api/v1/tenants/{TenantId}/products/by-barcode?barcode={Uri.EscapeDataString(barcode)}", cancellation.Token);
+            if (disposed || token != generation || !Enabled) return;
+            if (cameraModule is not null && cameraToken is not null && !await cameraModule.InvokeAsync<bool>("isCurrent", cameraToken)) return;
+            status = await AddProduct(product);
+            code = "";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (ApiException ex)
+        {
+            if (!disposed && token == generation) status = ex.Status == HttpStatusCode.NotFound
+                ? "Bu barkodla aktif ürün bulunamadı. Ürün kartındaki barkodu kontrol edin veya listeden ürün seçin." : ex.Message;
+        }
+        catch (InvalidOperationException ex) { if (!disposed && token == generation) status = ex.Message; }
+        catch (JSException) { if (!disposed && token == generation) status = "Barkod sonucu uygulanamadı. Yeniden deneyin."; }
+        finally
+        {
+            if (lookup == cancellation) lookup = null;
+            cancellation.Dispose();
+            if (!disposed && token == generation)
+            {
+                searching = false; await BusyChanged.InvokeAsync(false); await InvokeAsync(StateHasChanged);
+                try { await barcodeInput.FocusAsync(); } catch (JSException) { }
+            }
+        }
+    }
+    private async Task StartCamera()
+    {
+        if (disposed || !Enabled || searching || cameraModule is null || cameraToken is null) return;
+        cameraVisible = true;
+        await InvokeAsync(StateHasChanged);
+        try { await cameraModule.InvokeVoidAsync("start", cameraToken); }
+        catch (JSException) { if (!disposed) { cameraVisible = false; status = "Kamera başlatılamadı. Barkodu elle girebilirsiniz."; } }
+    }
+    private async Task CloseCamera()
+    {
+        cameraVisible = false;
+        if (cameraModule is not null && cameraToken is not null)
+        {
+            try { await cameraModule.InvokeVoidAsync("stop", cameraToken); } catch (JSException) { }
+        }
+    }
+    private async Task StopCamera() { await CloseCamera(); status = "Kamera kapatıldı. Barkodu elle girebilirsiniz."; }
+    public async Task StopAsync()
+    {
+        generation++; lookup?.Cancel();
+        await CloseCamera();
+        if (searching) { searching = false; if (!disposed) await BusyChanged.InvokeAsync(false); }
+    }
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true; generation++; lifetime.Cancel(); lookup?.Cancel(); lifetime.Dispose();
+        try
+        {
+            if (cameraModule is not null)
+            {
+                if (cameraToken is not null) await cameraModule.InvokeVoidAsync("detach", cameraToken);
+                await cameraModule.DisposeAsync();
+            }
+        }
+        catch (JSException) { }
+        reference?.Dispose();
+    }
+}

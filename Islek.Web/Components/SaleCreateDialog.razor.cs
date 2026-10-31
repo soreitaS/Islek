@@ -10,6 +10,8 @@ namespace Islek.Web.Components;
 
 public partial class SaleCreateDialog
 {
+    private SaleBarcode? barcodeControl;
+    private bool barcodeBusy;
     private IJSObjectReference? draftModule;
     private DotNetObjectReference<SaleCreateDialog>? draftReference;
     private ElementReference formHost;
@@ -89,20 +91,20 @@ public partial class SaleCreateDialog
     private async Task CloseKeeping()
     {
         if (busy) return;
-        try { if (ready && pending is null) await FlushDraft(); await Closed.InvokeAsync(); }
+        try { if (barcodeControl is not null) await barcodeControl.StopAsync(); if (ready && pending is null) await FlushDraft(); await Closed.InvokeAsync(); }
         catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
     }
     private async Task ShowDrafts()
     {
         if (busy) return;
-        try { if (ready && pending is null && !draftBlocked) await FlushDraft(); await DraftsRequested.InvokeAsync(); }
+        try { if (barcodeControl is not null) await barcodeControl.StopAsync(); if (ready && pending is null && !draftBlocked) await FlushDraft(); await DraftsRequested.InvokeAsync(); }
         catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
     }
     private async Task Hold()
     {
         if (busy || draftModule is null || draftToken is null) return;
         busy = true;
-        try { await draftModule.InvokeVoidAsync("hold", draftToken); await Held.InvokeAsync(); }
+        try { if (barcodeControl is not null) await barcodeControl.StopAsync(); await draftModule.InvokeVoidAsync("hold", draftToken); await Held.InvokeAsync(); }
         catch (JSException ex) { error = StorageMessage(ex); }
         finally { busy = false; }
     }
@@ -110,7 +112,7 @@ public partial class SaleCreateDialog
     {
         if (busy || draftModule is null || draftToken is null) return;
         busy = true;
-        try { await draftModule.InvokeVoidAsync("discard", draftToken); await Closed.InvokeAsync(); }
+        try { if (barcodeControl is not null) await barcodeControl.StopAsync(); await draftModule.InvokeVoidAsync("discard", draftToken); await Closed.InvokeAsync(); }
         catch (JSException ex) { error = StorageMessage(ex); }
         finally { busy = false; }
     }
