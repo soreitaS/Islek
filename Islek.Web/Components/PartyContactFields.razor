@@ -1,0 +1,7 @@
+<div class="field"><label for="@(Prefix + "-phone")">Telefon (isteğe bağlı)</label><InputText id="@(Prefix + "-phone")" type="tel" autocomplete="tel" maxlength="64" placeholder="Örn. +90 532 123 45 67" @bind-Value="Input.Phone" /><small>Ülke koduyla girin. Türkiye numaraları 0532… veya +90… biçiminde yazılabilir.</small></div>
+<div class="field"><label for="@(Prefix + "-email")">E-posta (isteğe bağlı)</label><InputText id="@(Prefix + "-email")" type="email" autocomplete="email" maxlength="254" placeholder="Örn. deniz@example.com" @bind-Value="Input.Email" /></div>
+
+@code {
+    [Parameter, EditorRequired] public PartyContactInput Input { get; set; } = default!;
+    [Parameter] public string Prefix { get; set; } = "party";
+}

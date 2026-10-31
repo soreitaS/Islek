@@ -1,0 +1,101 @@
+@implements IDisposable
+@inject ApiClient Api
+
+<div class="modal-body">
+    <EditForm Model="dates" OnValidSubmit="Apply">
+        <fieldset class="blazor-form-fields statement-filter" disabled="@busy"><legend class="sr-only">Cari ekstre tarihleri</legend>
+            <div class="field"><label for="statement-from">Başlangıç tarihi</label><InputDate id="statement-from" @bind-Value="dates.From" /></div>
+            <div class="field"><label for="statement-to">Bitiş tarihi</label><InputDate id="statement-to" @bind-Value="dates.To" /></div>
+            <button class="button" type="submit">Göster</button><button class="text-button" type="button" @onclick="Clear">Tüm tarihler</button>
+        </fieldset>
+    </EditForm>
+    <div aria-live="polite">
+        @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+        @if (busy) { <p role="status">Ekstre yükleniyor…</p> }
+        else if (statement is { } result)
+        {
+            <div class="statement-totals">
+                <div><small>Dönem başı bakiyesi</small><strong>@Balance(result.OpeningBalance)</strong></div>
+                <div><small>Dönem borç (+)</small><strong>@Money(result.DebitTotal)</strong></div>
+                <div><small>Dönem alacak (-)</small><strong>@Money(result.CreditTotal)</strong></div>
+                <div><small>Dönem sonu net bakiye</small><strong>@Balance(result.ClosingBalance)</strong></div>
+            </div>
+            <p class="muted small">Pozitif bakiye cariden alacağınızı, negatif bakiye cariye borcunuzu gösterir. Bu görünüm ödeme veya mahsup kaydı oluşturmaz.</p>
+            @if (result.Entries.Count == 0)
+            {
+                <div class="empty-state inline"><h3>Bu tarih aralığında hareket yok.</h3><p>Dönem başı ve dönem sonu bakiyeleri yukarıda gösterilir.</p></div>
+            }
+            else
+            {
+                <p class="muted small">Bu sayfaya devreden net bakiye: @Balance(result.PageOpeningBalance)</p>
+                <div class="table-wrap" tabindex="0" role="region" aria-label="Cari hareketleri tablosu"><table class="data-table statement-table"><thead><tr><th>Tarih</th><th>İşlem / belge</th><th class="align-right">Borç (+)</th><th class="align-right">Alacak (-)</th><th class="align-right">Net bakiye</th></tr></thead><tbody>
+                    @foreach (var entry in result.Entries)
+                    {
+                        <tr @key="entry.MovementId"><td>@entry.OperationDate.ToString("dd.MM.yyyy")</td><td><strong>@TypeName(entry.Type) · @entry.DocumentNumber</strong>
+                            @if (entry.Reference is not null) { <small class="receipt-supplier">@entry.Reference</small> }
+                            @if (entry.RelatedReceiptNumber is not null) { <small class="receipt-supplier">Mal girişi: @entry.RelatedReceiptNumber</small> }
+                            @if (entry.RelatedSaleNumber is not null) { <small class="receipt-supplier">Satış: @entry.RelatedSaleNumber</small> }
+                            @if (entry.PaymentMethod is not null) { <small class="receipt-supplier">@MethodName(entry.PaymentMethod)</small> }
+                            <small class="receipt-supplier">Kayıt zamanı: @entry.RecordedAtUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm", CultureInfo.GetCultureInfo("tr-TR"))</small>
+                        </td><td class="price-cell">@(entry.Debit == 0 ? "—" : Money(entry.Debit))</td><td class="price-cell">@(entry.Credit == 0 ? "—" : Money(entry.Credit))</td><td class="price-cell">@Money(entry.Balance)</td></tr>
+                    }
+                </tbody></table></div>
+            }
+            <div class="statement-pagination"><span>@result.TotalCount hareket · @(result.Entries.Count == 0 ? 0 : result.Offset + 1)–@(result.Offset + result.Entries.Count) gösteriliyor</span><div>
+                <button class="button secondary compact" disabled="@(result.Offset == 0)" @onclick="() => Load(Math.Max(0, result.Offset - result.Limit))">Önceki</button>
+                <button class="button secondary compact" disabled="@(!result.HasMore)" @onclick="() => Load(result.Offset + result.Limit)">Sonraki</button>
+            </div></div>
+        }
+        else if (!busy) { <button class="button secondary" @onclick="() => Load(requestedOffset)">Yeniden dene</button> }
+    </div>
+</div>
+<footer class="modal-footer"><button class="button secondary" @onclick="() => Back.InvokeAsync()">@BackText</button></footer>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid PartyId { get; set; }
+    [Parameter] public EventCallback Back { get; set; }
+    [Parameter] public string BackText { get; set; } = "Cari detayına dön";
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly DateFilter dates = new();
+    private DateOnly? appliedFrom, appliedTo;
+    private PartyStatementInfo? statement;
+    private bool busy;
+    private int requestedOffset;
+    private string? error;
+    private sealed class DateFilter { public DateOnly? From { get; set; } public DateOnly? To { get; set; } }
+    protected override Task OnInitializedAsync() => Load(0);
+    private string Money(decimal value) => statement?.CurrencyCode == "TRY"
+        ? (value < 0 ? "-₺" : "₺") + Math.Abs(value).ToString("#,0.00##", CultureInfo.GetCultureInfo("tr-TR"))
+        : value.ToString("#,0.00##", CultureInfo.GetCultureInfo("tr-TR")) + " " + (statement?.CurrencyCode ?? "TRY");
+    private string Balance(decimal value) => $"{Money(value)} · {(value > 0 ? "Cariden alacağınız" : value < 0 ? "Cariye borcunuz" : "Bakiye kapalı")}";
+    private static string TypeName(string type) => type switch
+    {
+        "Sale" => "Satış", "Payment" => "Tahsilat", "GoodsReceipt" => "Mal girişi", "SaleReturn" => "Satış iadesi",
+        "SaleRefund" => "Para iadesi", "SupplierPayment" => "Tedarikçi ödemesi", "PurchaseReturn" => "Alış iadesi",
+        "SupplierRefund" => "Tedarikçiden para iadesi", "OpeningBalance" => "Cari devir / düzeltme", "CustomerCollection" => "Toplu tahsilat", _ => type
+    };
+    private static string MethodName(string method) => method switch { "Cash" => "Nakit", "Bank" => "Banka", "Card" => "Kart", _ => method };
+    private async Task Apply()
+    {
+        if (dates.From > dates.To) { error = "Başlangıç tarihi bitiş tarihinden sonra olamaz."; return; }
+        appliedFrom = dates.From; appliedTo = dates.To; await Load(0);
+    }
+    private async Task Clear() { dates.From = dates.To = null; appliedFrom = appliedTo = null; await Load(0); }
+    private async Task Load(int nextOffset)
+    {
+        if (busy) return;
+        requestedOffset = nextOffset; busy = true; error = null; statement = null;
+        try
+        {
+            var query = $"offset={nextOffset}&limit=50";
+            if (appliedFrom is { } from) query += $"&from={from:yyyy-MM-dd}";
+            if (appliedTo is { } to) query += $"&to={to:yyyy-MM-dd}";
+            statement = await Api.GetAsync<PartyStatementInfo>($"api/v1/tenants/{TenantId}/parties/{PartyId}/statement?{query}", lifetime.Token);
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { busy = false; }
+    }
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
+}

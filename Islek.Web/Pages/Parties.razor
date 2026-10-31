@@ -1,0 +1,6 @@
+@page "/parties"
+@inject WorkspaceSession Session
+<PageTitle>Cariler · İşlek</PageTitle>
+<WorkspaceGate>
+    @if (Session.Tenant is { } membership) { <PartyCatalog @key="membership.TenantId" Membership="membership" /> }
+</WorkspaceGate>

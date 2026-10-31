@@ -1,0 +1,37 @@
+@implements IDisposable
+@inject ApiClient Api
+
+<UiDialog Title="Yeni cari" Description="Müşterini veya tedarikçini çalışma alanına ekle." Busy="busy" Closed="Closed">
+    <EditForm Model="input" OnValidSubmit="Submit"><fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">Cari bilgileri</legend>
+        <div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+            @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+            <div class="field"><label for="party-name">Cari adı / unvanı</label><InputText id="party-name" @bind-Value="input.Name" maxlength="200" placeholder="Örn. Deniz İletişim" autofocus /></div>
+            <div class="field"><label for="party-code">Cari kodu</label><InputText id="party-code" @bind-Value="input.Code" maxlength="64" placeholder="Örn. CARI-001" /><small>Kayıtlarını kolay bulmak için benzersiz bir kod belirle.</small></div>
+            <PartyContactFields Input="input" />
+            <div class="field"><span class="field-label" id="party-role-label">Cari türü</span><div class="checkbox-row" role="group" aria-labelledby="party-role-label"><label class="checkbox-card"><InputCheckbox @bind-Value="input.IsCustomer" />Müşteri</label><label class="checkbox-card"><InputCheckbox @bind-Value="input.IsSupplier" />Tedarikçi</label></div><small>İkisini de seçebilirsin. En az bir tür seçilmeli.</small></div>
+        </div>
+        <footer class="modal-footer"><span class="modal-footer-note">İşletmene özel kaydedilir.</span><button class="button secondary" type="button" @onclick="() => Closed.InvokeAsync()">Vazgeç</button><button class="button" type="submit">@(busy ? "Kaydediliyor…" : "Cariyi kaydet")</button></footer>
+    </fieldset></EditForm>
+</UiDialog>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<PartyInfo> Saved { get; set; }
+    private readonly CreatePartyInput input = new();
+    private bool busy, disposed;
+    private string? error;
+    private async Task Submit()
+    {
+        if (busy) return;
+        busy = true; error = null;
+        try
+        {
+            var result = await Api.PostAsync<PartyInfo>($"api/v1/tenants/{TenantId}/parties", new { Name = input.Name.Trim(), Code = input.Code.Trim(), input.IsCustomer, input.IsSupplier, Phone = PartyContactInput.Optional(input.Phone), Email = PartyContactInput.Optional(input.Email) });
+            if (!disposed) await Saved.InvokeAsync(result);
+        }
+        catch (ApiException ex) { error = (int)ex.Status == 0 || (int)ex.Status >= 500 ? "Cari oluşturma sonucu doğrulanamadı. Kodu değiştirmeden listeyi yenileyip kaydı kontrol edin." : ex.Message; }
+        finally { busy = false; }
+    }
+    public void Dispose() => disposed = true;
+}

@@ -1,0 +1,51 @@
+@implements IDisposable
+@inject ApiClient Api
+
+<UiDialog Title="@(showStatement ? "Cari ekstre" : editing ? "İletişim bilgilerini düzenle" : party?.Name ?? "Cari kartı")" Description="@(editing || showStatement ? $"{party?.Code} · {party?.Name}" : "Cari kartı bilgileri")" Class="@(showStatement ? "statement-modal" : null)" Busy="saving" Closed="Closed">
+    @if (loading) { <div class="modal-body"><p role="status">Cari bilgileri yükleniyor…</p></div> }
+    else if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="Load">Tekrar dene</button></div> }
+    else if (party is { } item)
+    {
+        @if (showStatement && IsOwner)
+        {
+            <PartyStatementView TenantId="TenantId" PartyId="PartyId" Back="() => showStatement = false" />
+        }
+        else if (editing && IsOwner && !item.IsGeneralCustomer)
+        {
+            <PartyContactForm TenantId="TenantId" Party="item" Saved="Saved" Reloaded="Reloaded" Cancelled="() => editing = false" BusyChanged="value => saving = value" />
+        }
+        else
+        {
+            <div class="modal-body">
+                @if (notice is not null) { <p class="form-notice" role="status">@notice</p> }
+                @if (item.IsGeneralCustomer) { <p class="muted small">İsimsiz peşin satışların ortak kartıdır. Kişisel iletişim bilgisi tutulmaz; iadeler ilgili satış belgesinden izlenir.</p> }
+                <dl class="details-list"><div><dt>Cari kodu</dt><dd>@item.Code</dd></div><div><dt>Telefon</dt><dd>@(item.Phone ?? "Belirtilmedi")</dd></div><div><dt>E-posta</dt><dd>@(item.Email ?? "Belirtilmedi")</dd></div><div><dt>Tür</dt><dd>@if (item.IsCustomer) { <span class="badge">Müşteri</span> }@if (item.IsSupplier) { <span class="badge peach">Tedarikçi</span> }</dd></div></dl>
+            </div>
+            <footer class="modal-footer">@if (IsOwner) { <button class="button secondary" @onclick="() => showStatement = true">Cari ekstre</button> }@if (IsOwner && !item.IsGeneralCustomer) { <button class="button secondary" @onclick="() => editing = true"><UiIcon Name="person" />İletişim bilgilerini düzenle</button> }<button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
+        }
+    }
+</UiDialog>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid PartyId { get; set; }
+    [Parameter] public bool IsOwner { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<PartyInfo> Changed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private PartyInfo? party;
+    private bool loading, saving, editing, showStatement, disposed;
+    private string? error, notice;
+    protected override Task OnInitializedAsync() => Load();
+    private async Task Load()
+    {
+        loading = true; error = null;
+        try { party = await Api.GetAsync<PartyInfo>($"api/v1/tenants/{TenantId}/parties/{PartyId}", lifetime.Token); }
+        catch (ApiException ex) { party = null; error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task Saved(PartyInfo result) { if (disposed) return; party = result; saving = false; editing = false; notice = "İletişim bilgileri kaydedildi."; await Changed.InvokeAsync(result); }
+    private async Task Reloaded(PartyInfo result) { if (disposed) return; party = result; await Changed.InvokeAsync(result); }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

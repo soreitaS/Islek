@@ -1,0 +1,59 @@
+@implements IDisposable
+@inject ApiClient Api
+
+<EditForm Model="input" OnValidSubmit="Submit" @key="input"><fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">Cari iletişim bilgileri</legend>
+    <div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+        @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+        @if (conflict)
+        {
+            <p class="muted small">Bu form uygulanmadı. Güncel iletişim bilgisini yüklemek formdaki değerleri yeniler. Kontrol ettikten sonra yeniden kaydedin.</p>
+            <button class="button secondary compact" type="button" @onclick="Reload">Güncel iletişim bilgisini yükle</button>
+        }
+        <PartyContactFields Input="input" Prefix="edit-party" />
+        <p class="muted small">Alanı boş bırakarak kayıtlı bilgiyi kaldırabilirsiniz. İki alan birlikte kaydedilir; geçersiz bir alan varsa hiçbiri değiştirilmez.</p>
+    </div>
+    <footer class="modal-footer"><span class="modal-footer-note">İşletmene özel kaydedilir.</span><button class="button secondary" type="button" @onclick="() => Cancelled.InvokeAsync()">Vazgeç</button><button class="button" type="submit" disabled="@conflict">@(busy ? "Kaydediliyor…" : "İletişimi kaydet")</button></footer>
+</fieldset></EditForm>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter, EditorRequired] public PartyInfo Party { get; set; } = default!;
+    [Parameter] public EventCallback<PartyInfo> Saved { get; set; }
+    [Parameter] public EventCallback<PartyInfo> Reloaded { get; set; }
+    [Parameter] public EventCallback Cancelled { get; set; }
+    [Parameter] public EventCallback<bool> BusyChanged { get; set; }
+    private PartyInfo snapshot = default!;
+    private PartyContactInput input = new();
+    private bool busy, conflict, disposed;
+    private string? error;
+    protected override void OnInitialized() => Populate(Party);
+    private void Populate(PartyInfo party) { snapshot = party; input = new() { Phone = party.Phone, Email = party.Email }; }
+    private async Task Submit()
+    {
+        if (busy || conflict) return;
+        busy = true; error = null; await BusyChanged.InvokeAsync(true);
+        try
+        {
+            if (snapshot.IsGeneralCustomer) { error = "Genel Müşteri kartına kişisel iletişim bilgisi eklenemez."; return; }
+            var result = await Api.PutAsync<PartyInfo>($"api/v1/tenants/{TenantId}/parties/{snapshot.Id}/contact", new { Phone = PartyContactInput.Optional(input.Phone), Email = PartyContactInput.Optional(input.Email), snapshot.Version });
+            if (!disposed) await Saved.InvokeAsync(result);
+        }
+        catch (ApiException ex) { error = ex.Message; conflict = ex.Code == "party_changed"; }
+        finally { busy = false; if (!disposed) await BusyChanged.InvokeAsync(false); }
+    }
+    private async Task Reload()
+    {
+        if (busy) return;
+        busy = true; await BusyChanged.InvokeAsync(true);
+        try
+        {
+            var latest = await Api.GetAsync<PartyInfo>($"api/v1/tenants/{TenantId}/parties/{snapshot.Id}");
+            if (disposed) return;
+            Populate(latest); conflict = false; error = null;
+            await Reloaded.InvokeAsync(latest);
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        finally { busy = false; if (!disposed) await BusyChanged.InvokeAsync(false); }
+    }
+    public void Dispose() => disposed = true;
+}
