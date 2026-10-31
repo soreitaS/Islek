@@ -1878,6 +1878,12 @@ def run_browser():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel='chrome', headless=True)
         errors = []
+        if '--blazor-only' in sys.argv:
+            from blazor_flow import run
+            run(browser, BASE, ARTIFACTS)
+            browser.close()
+            print('Blazor UI testleri geçti: kayıt/giriş, CSRF, işletme seçimi/izolasyonu, stoklu ürün/hizmet, rol, yetki iptali, derin bağlantı ve telefon görünümü.', flush=True)
+            return
         if '--sales-memory-only' in sys.argv:
             sales_memory_flow(browser,errors); assert not errors,errors; browser.close()
             print('Son fiyat/tekrar sepet/güncel kart/stok/arşiv/taslak/yarış/Genel Müşteri/kasiyer UI kontrolleri geçti.',flush=True)
@@ -3239,7 +3245,9 @@ def main():
         HELPERS['sql'](config, (ROOT / 'scripts/grant-runtime.sql').read_text(), database=database, capture=True)
         with tempfile.TemporaryDirectory(prefix='islek-ui-keys-') as key_path, (ARTIFACTS / 'server.log').open('w') as output:
             env = dict(os.environ, ConnectionStrings__Islek=app, ASPNETCORE_ENVIRONMENT='Development', ASPNETCORE_URLS=BASE, DataProtection__KeyPath=key_path, Sharing__PublicBaseUrl='https://sales.example.test')
-            process = subprocess.Popen(['dotnet', str(ROOT / 'İşlek.Api/bin/Debug/net10.0/İşlek.Api.dll')], cwd=ROOT / 'İşlek.Api',
+            api_dll = Path(os.environ.get('ISLEK_UI_TEST_API', str(ROOT / 'İşlek.Api/bin/Debug/net10.0/İşlek.Api.dll'))).resolve()
+            content_root = api_dll.parent if 'ISLEK_UI_TEST_API' in os.environ else ROOT / 'İşlek.Api'
+            process = subprocess.Popen(['dotnet', str(api_dll)], cwd=content_root,
                                        env=env, stdout=output, stderr=subprocess.STDOUT)
             for _ in range(80):
                 try:
