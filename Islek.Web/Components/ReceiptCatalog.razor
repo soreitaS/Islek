@@ -1,0 +1,68 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject ReceiptPendingStore Store
+@inject SupplierPaymentPendingStore PaymentStore
+@inject PurchaseReturnPendingStore ReturnStore
+@inject SupplierRefundPendingStore RefundStore
+@using Microsoft.JSInterop
+@using static Islek.Web.Components.SaleDetails
+
+<div class="page-heading"><div><h1>Mal girişleri</h1><p>Tedarikçiden aldığın ürünleri stoğa ekle, borcunu birlikte kaydet.</p></div><div class="heading-actions"><button class="button secondary" disabled="@loading" @onclick="Load"><UiIcon Name="refresh" />Yenile</button><button class="button" @onclick="() => create = true"><UiIcon Name="plus" />Mal girişi</button></div></div>
+<div class="read-only-note"><UiIcon Name="receipt" /><span>Mal girişleri veresiye kaydedilir. KDV dahil toplam, tedarikçi borcuna eklenir. Bu kayıt resmi fatura değildir.</span></div>
+@if (error is not null) { <p class="form-error" role="alert">@error</p> }
+@if (pendingError is not null) { <p class="form-error" role="alert">@pendingError</p> }
+@if (pending is not null) { <p class="form-notice">Sonucu kontrol bekleyen mal girişi var. <button class="text-button" @onclick="() => create = true">Mal girişi sonucunu kontrol et</button></p> }
+@if (pendingPayment is { } payment) { <p class="form-notice">Sonucu kontrol bekleyen tedarikçi ödemesi: @(payment.ReceiptNumber ?? "Önceki mal girişi"). <button class="text-button" @onclick="() => selected = payment.ReceiptId">Mal girişi detayını aç</button></p> }
+@if (pendingReturn is { } returned) { <p class="form-notice">Sonucu kontrol bekleyen alış iadesi: @(returned.ReceiptNumber ?? "Önceki mal girişi"). <button class="text-button" @onclick="() => selected = returned.ReceiptId">İade için mal girişini aç</button></p> }
+@if (pendingRefund is { } refunded) { <p class="form-notice">Sonucu kontrol bekleyen tedarikçiden para iadesi: @(refunded.ReceiptNumber ?? "Önceki mal girişi"). <button class="text-button" @onclick="() => selected = refunded.ReceiptId">Para iadesi için mal girişini aç</button></p> }
+<div class="list-toolbar"><div class="search-box"><UiIcon Name="search" /><label class="sr-only" for="receipt-search">Mal girişleri içinde ara</label><input id="receipt-search" type="search" placeholder="Kayıt numarası veya tedarikçi ara…" @bind="search" @bind:event="oninput" /></div></div>
+@if (loading) { <p role="status">Mal girişleri yükleniyor…</p> }
+else if (!Filtered.Any()) { <div class="empty-state"><h3>Mal girişi bulunamadı.</h3><p>Önce tedarikçi ve stok ürünü kartlarını ekle, ardından ilk mal girişini kaydet.</p></div> }
+else
+{
+    <div class="results-meta"><span>@Filtered.Count() mal girişi</span><span>Son 100 kayıt içinde aranıyor · TRY</span></div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Kayıt / tedarikçi</th><th class="hide-mobile">İşlem tarihi</th><th class="align-right">KDV dahil toplam</th><th><span class="sr-only">İşlem</span></th></tr></thead><tbody>
+        @foreach (var row in Filtered) { <tr @key="row.Id"><td><strong>@row.Number</strong><small class="receipt-supplier">@row.SupplierName</small></td><td class="hide-mobile">@row.OperationDate.ToString("dd.MM.yyyy")</td><td class="price-cell">@Money(row.TotalAmount)<br /><span class="muted small">Kalan: @Money(row.RemainingAmount)@if (row.RefundDueAmount > 0) { <br />@($"Geri alınacak: {Money(row.RefundDueAmount)}") }</span></td><td class="action-cell"><button class="text-button" aria-label="@($"{row.Number} ayrıntıları")" @onclick="() => selected = row.Id">Detay<UiIcon Name="arrow" /></button></td></tr> }
+    </tbody></table></div>
+}
+@if (create) { <ReceiptCreateDialog Membership="Membership" Closed="() => create = false" Saved="Saved" /> }
+@if (selected is { } id) { <ReceiptDetails @key="id" TenantId="Membership.TenantId" ReceiptId="id" Changed="ReceiptChanged" Closed="() => selected = null" /> }
+@code {
+    [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
+    [Parameter] public Guid? SelectedReceipt { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private List<ReceiptInfo> receipts = [];
+    private PendingReceipt? pending;
+    private PendingSupplierPayment? pendingPayment;
+    private PendingPurchaseReturn? pendingReturn;
+    private PendingSupplierRefund? pendingRefund;
+    private bool loading, create, disposed;
+    private Guid? selected, lastQuery;
+    private string search = "";
+    private string? error, pendingError;
+    private IEnumerable<ReceiptInfo> Filtered => receipts.Where(x => Fold($"{x.Number} {x.SupplierName} {x.Reference}").Contains(Fold(search.Trim()), StringComparison.Ordinal));
+    private static string Fold(string value) => string.Concat(value.ToLower(CultureInfo.GetCultureInfo("tr-TR")).Normalize(System.Text.NormalizationForm.FormD).Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)).Replace('ı', 'i');
+    protected override async Task OnInitializedAsync() { Store.Changed += PendingChanged; PaymentStore.Changed += PendingChanged; ReturnStore.Changed += PendingChanged; RefundStore.Changed += PendingChanged; await Load(); }
+    protected override void OnParametersSet() { if (SelectedReceipt != lastQuery) { selected = SelectedReceipt; lastQuery = SelectedReceipt; } }
+    private async Task Load()
+    {
+        if (loading || disposed || !Membership.IsOwner) return;
+        loading = true; error = null; receipts = [];
+        try { receipts = await Api.GetAsync<List<ReceiptInfo>>($"api/v1/tenants/{Membership.TenantId}/goods-receipts?limit=100", lifetime.Token); }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+        await RefreshPending();
+    }
+    private async Task Saved(ReceiptInfo receipt) { if (disposed) return; create = false; search = ""; await Load(); if (!disposed) selected = receipt.Id; }
+    private async Task ReceiptChanged(Guid id) { if (disposed) return; await Load(); if (!disposed) selected = id; }
+    private void PendingChanged() { if (!disposed) _ = InvokeAsync(async () => { await RefreshPending(); if (!disposed) StateHasChanged(); }); }
+    private async Task RefreshPending()
+    {
+        if (disposed || Session.User is not { } user) return;
+        try { pending = await Store.ReadAsync(user.UserId, Membership.TenantId); pendingPayment = await PaymentStore.ReadAsync(user.UserId, Membership.TenantId); pendingReturn = await ReturnStore.ReadAsync(user.UserId, Membership.TenantId); pendingRefund = await RefundStore.ReadAsync(user.UserId, Membership.TenantId); pendingError = null; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { pendingError = ReceiptPendingStore.StorageMessage(ex); }
+    }
+    public void Dispose() { disposed = true; Store.Changed -= PendingChanged; PaymentStore.Changed -= PendingChanged; ReturnStore.Changed -= PendingChanged; RefundStore.Changed -= PendingChanged; lifetime.Cancel(); lifetime.Dispose(); }
+}

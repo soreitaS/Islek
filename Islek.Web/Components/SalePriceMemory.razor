@@ -1,0 +1,72 @@
+@implements IDisposable
+@inject ApiClient Api
+@using static Islek.Web.Components.SaleDetails
+
+@if (CustomerId is not null && ProductId is not null)
+{
+    <section class="price-memory muted small" aria-live="polite" data-price-memory>
+        @if (loading) { <p>Son satış fiyatı aranıyor…</p> }
+        else if (error is not null) { <p role="alert">@error</p><button class="text-button" type="button" @onclick="Load">Yeniden dene</button> }
+        else if (memory?.LastSale is { } last)
+        {
+            <p><strong>Bu müşteriye son satış</strong> · @last.OperationDate.ToString("dd.MM.yyyy") · @last.SaleNumber@(OwnSalesOnly ? " · Kendi satışların" : "")</p>
+            <p>Birim fiyat: @Money(last.UnitPrice) · KDV %@last.TaxRate.ToString("0.##", Turkish) (@(last.PriceMode == "TaxInclusive" ? "dahil" : "hariç")) · Miktar: @last.Quantity.ToString("#,0.####", Turkish)</p>
+            @if (last.DiscountAmount > 0) { <p>Satır iskontosu: @Money(last.DiscountAmount). İskonto sonrası birim: @Money(last.EffectiveUnitPrice).</p> }
+            <p>KDV hariç birim: @Money(last.NetUnitPrice) · KDV dahil birim: @Money(last.GrossUnitPrice). Birim değerler dört ondalığa yuvarlanır.</p>
+            <button class="text-button" type="button" disabled="@(!Enabled || !CanPrice || !last.CanApplyEffectiveUnitPrice)" @onclick="ApplyPrice">@(last.DiscountAmount > 0 ? "İskonto sonrası son fiyatı kullan" : "Son fiyatı kullan")</button>
+            @if (!CanPrice) { <p>Son fiyatı uygulamak için fiyat değiştirme yetkisi gerekir.</p> }
+            @if (!last.CanApplyEffectiveUnitPrice) { <p>Pozitif birim fiyat dört ondalıkla temsil edilemiyor; yuvarlanmış sıfır otomatik uygulanamaz. Fiyatı elle belirleyin.</p> }
+            else if (last.IsApproximate) { <p>Bu birim fiyat yaklaşık değerdir. Yeni satır toplamını kontrol edin.</p> }
+        }
+        else { <p>@(OwnSalesOnly ? "Bu müşteri ve ürün için kendi satışlarında önceki fiyat bulunamadı." : "Bu müşteri ve ürün için önceki satış fiyatı bulunamadı.")</p> }
+    </section>
+}
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid? CustomerId { get; set; }
+    [Parameter] public Guid? ProductId { get; set; }
+    [Parameter] public bool CanPrice { get; set; }
+    [Parameter] public bool OwnSalesOnly { get; set; }
+    [Parameter] public bool Enabled { get; set; } = true;
+    [Parameter] public int RefreshVersion { get; set; }
+    [Parameter, EditorRequired] public Func<CustomerPriceMemory, Task> Apply { get; set; } = default!;
+    private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
+    private (Guid, Guid?, Guid?, int) context;
+    private CancellationTokenSource? request;
+    private CustomerPriceMemory? memory;
+    private string? error;
+    private bool loading, disposed;
+    private int generation;
+    protected override async Task OnParametersSetAsync()
+    {
+        var next = (TenantId, CustomerId, ProductId, RefreshVersion);
+        if (next == context) return;
+        context = next;
+        await Load();
+    }
+    private async Task Load()
+    {
+        request?.Cancel();
+        var token = ++generation;
+        memory = null; error = null; loading = false;
+        if (CustomerId is not { } customer || ProductId is not { } product || disposed) return;
+        using var cancellation = new CancellationTokenSource(); request = cancellation; loading = true;
+        try
+        {
+            var response = await Api.GetAsync<CustomerPriceMemory>($"api/v1/tenants/{TenantId}/sales/last-customer-price?customerId={customer}&productId={product}", cancellation.Token);
+            if (!disposed && token == generation && response.CustomerId == customer && response.ProductId == product) memory = response;
+        }
+        catch (ApiException ex) { if (!disposed && token == generation) error = ex.Message; }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        finally { if (request == cancellation) request = null; if (token == generation) loading = false; }
+    }
+    private async Task ApplyPrice()
+    {
+        if (disposed || loading || !Enabled || !CanPrice || memory?.LastSale is not { CanApplyEffectiveUnitPrice: true } ||
+            memory.CustomerId != CustomerId || memory.ProductId != ProductId) return;
+        try { await Apply(memory); }
+        catch (InvalidOperationException ex) { error = ex.Message; }
+    }
+    public void Dispose() { disposed = true; generation++; request?.Cancel(); }
+}

@@ -1,0 +1,56 @@
+@implements IDisposable
+@inject ApiClient Api
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Components.SaleDueDateDialog
+
+@if (transfer is { } transferId)
+{
+    <TransferDetailsDialog TenantId="TenantId" TransferId="transferId" Closed="() => transfer = null" />
+}
+else if (expense is { } expenseId)
+{
+    <AccountExpenseDetailsDialog TenantId="TenantId" ExpenseId="expenseId" Closed="() => expense = null" />
+}
+else
+{
+<UiDialog Title="@(data?.Account.Name ?? "Hesap detayı")" Description="@(data is null ? "Hesap hareketleri" : $"{data.Account.Code} · {FinanceText.Kind(data.Account.Kind)}")" Closed="Closed">
+<div class="modal-body">
+    @if (loading) { <p role="status">Hesap hareketleri yükleniyor…</p> }
+    else if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="() => Load(offset)">Yeniden dene</button> }
+    else if (data is { } item)
+    {
+        var a = item.Account;
+        <dl class="details-list"><div><dt>Bakiye</dt><dd>@Money(a.Balance)</dd></div><div><dt>Açılış tarihi</dt><dd>@a.OpeningDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Kaydeden</dt><dd>@a.CreatedByName</dd></div><div><dt>Kayıt zamanı</dt><dd>@Timestamp(a.RecordedAt) · Türkiye saati</dd></div></dl>
+        <h3>Hesap hareketleri</h3>
+        @foreach (var row in item.Movements)
+        {
+            <article class="account-opening" @key="row.Id"><strong>@row.OperationDate.ToString("dd.MM.yyyy") · @Money(row.Amount)</strong><small>@FinanceText.Source(row.Source)</small><p>@row.Description</p>@if (row.TransferId is { } id) { <button class="text-button" @onclick="() => transfer = id">Transfer detayı</button> }@if (row.ExpenseId is { } expense) { <button class="text-button" @onclick="() => this.expense = expense">Gider detayı</button> }</article>
+        }
+        <div class="statement-pagination"><span>@item.TotalCount hareket · @(item.Movements.Count == 0 ? 0 : item.Offset + 1)–@(item.Offset + item.Movements.Count) gösteriliyor</span><div><button class="button secondary compact" disabled="@(item.Offset == 0)" @onclick="() => Load(Math.Max(0, offset - 50))">Önceki</button><button class="button secondary compact" disabled="@(!item.HasMore)" @onclick="() => Load(offset + 50)">Sonraki</button></div></div>
+    }
+</div><footer class="modal-footer">@if (!loading && error is null && data?.Account.Kind == "Cash") { <button class="button secondary" @onclick="() => Count.InvokeAsync(AccountId)">Gün sonu sayımı</button> }<button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
+</UiDialog>
+}
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid AccountId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<Guid> Count { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private FinancialAccountDetails? data;
+    private Guid? transfer, expense;
+    private int offset;
+    private bool loading, disposed;
+    private string? error;
+    protected override Task OnInitializedAsync() => Load(0);
+    private async Task Load(int next)
+    {
+        if (loading || disposed) return;
+        loading = true; error = null; offset = next;
+        try { var result = await Api.GetAsync<FinancialAccountDetails>($"api/v1/tenants/{TenantId}/financial-accounts/{AccountId}?offset={next}&limit=50", lifetime.Token); if (!disposed) data = result; }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

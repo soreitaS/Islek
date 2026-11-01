@@ -1,5 +1,7 @@
 # Kimlik doğrulama ve işletme üyeliği
 
+Blazor’da işletme sahibi **Ekip** ekranından kayıtlı kullanıcı koduyla üye ekleyebilir, erişimi kaldırıp salt okunur olarak yeniden açabilir ve kasiyer izinlerini düzenleyebilir. Kullanıcı kodu işletme seçicisindeki **Hesabım** veya **Ekip → Kullanıcı kodum** üzerinden kopyalanabilir.
+
 İlk pilot e-posta/parola ile ASP.NET Core Identity kullanır. API, HttpOnly oturum cookie’si verir; parola veya bearer token istemci depolamasına yazılmaz. Giriş ve işletme ekranları aynı .NET uygulamasından `http://localhost:5289` adresinde açılır; [arayüz rehberine](arayuz.md) bakın. Aynı origin web istemcisi hedeflenir; mobil/haricî istemci token akışı bu teslimata dahil değildir.
 
 ## Çalıştırma

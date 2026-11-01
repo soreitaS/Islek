@@ -4,7 +4,7 @@
 
 Mevcut barkod düzenlenebilir veya alan boş bırakılarak kaldırılabilir. Aynı işletmede başka ürüne ait barkod reddedilir. Kart başka oturumda değişmişse güncel kart yeniden açılır; önceki değerle değişikliğin üzerine yazılmaz. Barkod değişikliği stok/cari hareketi oluşturmaz ve geçmiş satışın kayıtlarını değiştirmez.
 
-Blazor arayüzünde de `http://localhost:5289/ui/sales` → **Yeni satış → Barkod / Kamerayla okut** üzerinden kullanılabilir. Ortak API ve yerel kamera modülü kullanılır. Blazor testi: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`.
+Blazor arayüzünde de `http://localhost:5289/sales` → **Yeni satış → Barkod / Kamerayla okut** üzerinden kullanılabilir. Ortak API ve yerel kamera modülü kullanılır. Blazor testi: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`.
 
 ## Elle veya okuyucuyla
 
@@ -52,4 +52,4 @@ API/PostgreSQL testleri tam eşleşme, sıfırlar, harf büyüklüğü/özel kar
 
 Chrome testi elle/okuyucu Enter akışı, özel fiyatın korunması, bulunamayan barkod ve sunucu hatası, formdan sonra eklenen ürün, XSS, sanal kameradan **gerçek EAN-13 çözümleme**, izin/hardware hataları, tekrarlı karelerin ikinci satır üretmemesi, geç gelen izin/arama yanıtları, kapatma/Escape, arka plan ve zaman aşımını kontrol eder. Satış onayından önce stok değişmez; onaydan sonra 10 adet stoktan 2 adet satışın 8 adet bırakması doğrulanır. Fiziksel kamera veya okuyucu kullanılmaz.
 
-Yalnızca barkod tarayıcı kontrolü: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --barcode-only`. Telefon ekranı `.local/ui-artifacts/barkod-satis-telefon.png`; test EAN-13 görseli `Islek.Tests/Fixtures/barcode-ean13.svg` dosyasındadır. Gerçek telefonun izin/odaklama davranışı ve fiziksel okuyucu pilot cihazlarda ayrıca doğrulanmalıdır.
+Barkod dahil tam Blazor tarayıcı kontrolü: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`. Telefon ekranı `.local/ui-artifacts/barkod-satis-telefon.png`; test EAN-13 görseli `Islek.Tests/Fixtures/barcode-ean13.svg` dosyasındadır. Gerçek telefonun izin/odaklama davranışı ve fiziksel okuyucu pilot cihazlarda ayrıca doğrulanmalıdır.

@@ -1,0 +1,107 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject SupplierPaymentPendingStore PaymentStore
+@inject PurchaseReturnPendingStore ReturnStore
+@inject SupplierRefundPendingStore RefundStore
+@using Microsoft.JSInterop
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Components.SaleDueDateDialog
+
+@if (showRefund)
+{
+    <SupplierRefundDialog TenantId="TenantId" ReceiptId="ReceiptId" Closed="BackFromRefund" Saved="RefundSaved" />
+}
+else if (showReturn)
+{
+    <PurchaseReturnDialog TenantId="TenantId" ReceiptId="ReceiptId" Closed="BackFromReturn" Saved="ReturnSaved" />
+}
+else if (showPayment)
+{
+    <SupplierPaymentDialog TenantId="TenantId" ReceiptId="ReceiptId" Closed="BackFromPayment" Saved="PaymentSaved" />
+}
+else
+{
+<UiDialog Title="@(receipt?.Number ?? "Mal girişi detayı")" Description="Kesinleşmiş mal girişi · TRY" Class="receipt-modal" Closed="Closed">
+    <div class="modal-body">
+        @if (loading) { <p role="status">Mal girişi yükleniyor…</p> }
+        else if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="Load">Yeniden dene</button> }
+        else if (receipt is { } item)
+        {
+            <dl class="details-list"><div><dt>Tedarikçi</dt><dd>@item.SupplierCode · @item.SupplierName</dd></div><div><dt>İşlem tarihi</dt><dd>@item.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Kayıt zamanı</dt><dd>@Timestamp(item.CreatedAtUtc) · Türkiye saati</dd></div><div><dt>Belge / irsaliye no</dt><dd>@(item.Reference ?? "—")</dd></div></dl>
+            <div class="receipt-detail-lines">
+                @foreach (var line in item.Lines)
+                {
+                    <article @key="line.Id"><strong>@line.Sku · @line.Name</strong><p>@Quantity(line.Quantity) @line.Unit × @Money(line.UnitPrice) (@(line.PriceMode == "TaxInclusive" ? "KDV dahil" : "KDV hariç")) · KDV %@Quantity(line.TaxRate)</p><span>KDV dahil: @Money(line.TotalAmount)</span></article>
+                }
+            </div>
+            <dl class="details-list"><div><dt>KDV hariç toplam</dt><dd>@Money(item.NetAmount)</dd></div><div><dt>KDV toplamı</dt><dd>@Money(item.TaxAmount)</dd></div><div><dt>Tedarikçiye eklenen borç</dt><dd>@Money(item.TotalAmount)</dd></div><div><dt>Alış iadesi toplamı</dt><dd>@Money(item.ReturnedAmount)</dd></div><div><dt>İade sonrası alım tutarı</dt><dd>@Money(item.AdjustedTotalAmount)</dd></div><div><dt>Tedarikçiye ödenen</dt><dd>@Money(item.PaidAmount)</dd></div><div><dt>Tedarikçiden geri alınan</dt><dd>@Money(item.RefundedAmount)</dd></div><div><dt>Net ödeme</dt><dd>@Money(item.NetPaidAmount)</dd></div><div><dt>Tedarikçiye kalan borç</dt><dd>@Money(item.RemainingAmount)</dd></div><div><dt>Tedarikçiden geri alınacak</dt><dd>@Money(item.RefundDueAmount)</dd></div></dl>
+            <section class="payment-history"><h3>Tedarikçi ödeme geçmişi</h3>
+                @foreach (var row in payments!.Payments) { <article @key="row.Id"><strong>@row.Number · @Money(row.Amount)</strong><p>@row.OperationDate.ToString("dd.MM.yyyy") · @Method(row.Method) · @Account(row)</p>@if (row.CreatedByName is not null) { <p>Kaydeden: @row.CreatedByName@if (row.CreatedAtUtc is { } created) { <span> · @Timestamp(created) · Türkiye saati</span> }</p> }@if (row.Reference is not null) { <p>@row.Reference</p> }</article> }
+                @if (payments.Payments.Count == 0) { <p class="muted">Henüz tedarikçi ödemesi yok.</p> }
+            </section>
+            <section class="payment-history"><h3>Alış iadesi geçmişi</h3>
+                @foreach (var row in returns!.Returns) { <article @key="row.Id"><strong>@row.Number · @Money(row.TotalAmount)</strong><p>@row.OperationDate.ToString("dd.MM.yyyy") · @row.Reason</p>@foreach (var line in row.Lines) { <p>@line.Sku · @Quantity(line.Quantity) @line.Unit · @Money(line.TotalAmount)</p> }</article> }
+                @if (returns.Returns.Count == 0) { <p class="muted">Henüz alış iadesi yok.</p> }
+            </section>
+            <section class="payment-history refund-history"><h3>Tedarikçiden para iadesi geçmişi</h3>
+                @foreach (var row in refunds!.Refunds) { <article @key="row.Id"><strong>@row.Number · @Money(row.Amount)</strong><p>@row.OperationDate.ToString("dd.MM.yyyy") · @Method(row.Method) · @Account(row)</p>@if (row.CreatedByName is not null) { <p>Kaydeden: @row.CreatedByName@if (row.CreatedAtUtc is { } created) { <span> · @Timestamp(created) · Türkiye saati</span> }</p> }@if (row.Reference is not null) { <p>@row.Reference</p> }</article> }
+                @if (refunds.Refunds.Count == 0) { <p class="muted">Henüz para iadesi yok.</p> }
+            </section>
+            <p class="muted small">Kesinleşmiş mal girişi değiştirilemez/silinemez.</p>
+        }
+    </div><footer class="modal-footer">@if (pendingPayment is not null || !loading && error is null && payments?.RemainingAmount > 0) { <button class="button" disabled="@loading" @onclick="OpenPayment">@(pendingPayment is null ? "Ödeme yap" : "Tedarikçi ödemesi sonucunu kontrol et")</button> }@if (pendingReturn is not null || !loading && error is null && returns?.ReturnableLines.Any(x => x.ReturnableQuantity > 0) == true) { <button class="button secondary" disabled="@loading" @onclick="OpenReturn">@(pendingReturn is null ? "Tedarikçiye iade" : "Alış iadesi sonucunu kontrol et")</button> }@if (pendingRefund is not null || !loading && error is null && refunds?.RefundDueAmount > 0) { <button class="button secondary" disabled="@loading" @onclick="OpenRefund">@(pendingRefund is null ? "Tedarikçiden para iadesi" : "Tedarikçiden para iadesi sonucunu kontrol et")</button> }<button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
+</UiDialog>
+}
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid ReceiptId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<Guid> Changed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private ReceiptInfo? receipt;
+    private ReceiptPayments? payments;
+    private ReceiptReturns? returns;
+    private ReceiptRefunds? refunds;
+    private bool loading, disposed, showPayment, showReturn, showRefund;
+    private PendingSupplierPayment? pendingPayment;
+    private PendingPurchaseReturn? pendingReturn;
+    private PendingSupplierRefund? pendingRefund;
+    private string? error;
+    private static string Quantity(decimal value) => value.ToString("#,0.####", CultureInfo.GetCultureInfo("tr-TR"));
+    private static string Method(string method) => method switch { "Cash" => "Nakit", "Card" => "Kart", "Bank" => "Banka", _ => method };
+    private static string Account(ReceiptMoneyInfo row) => row.AccountId is null ? "Hesaba bağlanmamış eski kayıt" : $"{row.AccountCode} · {row.AccountName}";
+    protected override Task OnInitializedAsync() => Load();
+    private async Task BackFromPayment() { showPayment = false; await Load(); }
+    private async Task PaymentSaved(Guid id) { showPayment = false; pendingPayment = null; if (id == ReceiptId) await Load(); if (!disposed) await Changed.InvokeAsync(id); }
+    private void OpenPayment() { showRefund = false; showReturn = false; showPayment = true; }
+    private void OpenReturn() { showRefund = false; showPayment = false; showReturn = true; }
+    private async Task BackFromReturn() { showReturn = false; await Load(); }
+    private async Task ReturnSaved(Guid id) { showReturn = false; pendingReturn = null; if (id == ReceiptId) await Load(); if (!disposed) await Changed.InvokeAsync(id); }
+    private void OpenRefund() { showPayment = false; showReturn = false; showRefund = true; }
+    private async Task BackFromRefund() { showRefund = false; await Load(); }
+    private async Task RefundSaved(Guid id) { showRefund = false; pendingRefund = null; if (id == ReceiptId) await Load(); if (!disposed) await Changed.InvokeAsync(id); }
+    private async Task Load()
+    {
+        if (loading || disposed || Session.User is not { } user) return;
+        loading = true; error = null; receipt = null; pendingPayment = null; pendingReturn = null; pendingRefund = null; var ct = lifetime.Token;
+        try
+        {
+            var root = $"api/v1/tenants/{TenantId}/goods-receipts/{ReceiptId}";
+            var r = Api.GetAsync<ReceiptInfo>(root, ct);
+            var p = Api.GetAsync<ReceiptPayments>($"{root}/payments", ct);
+            var a = Api.GetAsync<ReceiptReturns>($"{root}/returns", ct);
+            var f = Api.GetAsync<ReceiptRefunds>($"{root}/refunds", ct);
+            await Task.WhenAll(r, p, a, f);
+            if (!disposed) { receipt = await r; payments = await p; returns = await a; refunds = await f; }
+            if (!disposed) pendingPayment = await PaymentStore.ReadAsync(user.UserId, TenantId);
+            if (!disposed) pendingReturn = await ReturnStore.ReadAsync(user.UserId, TenantId);
+            if (!disposed) pendingRefund = await RefundStore.ReadAsync(user.UserId, TenantId);
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = SupplierPaymentPendingStore.StorageMessage(ex); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

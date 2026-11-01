@@ -8,7 +8,7 @@ import tarfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGET = ROOT / 'İşlek.Api/wwwroot/assets/vendor'
+TARGET = ROOT / 'Islek.Web/wwwroot/assets/vendor'
 VERSION = '0.2.1'
 INTEGRITY = '92pVfVDUXbc15xu9vIEmhNyqIEASMEkDF92CwT6T+7sg2EHXJRktH9CQKoQSXe51UtbNsj+Fm09H/JBWHMs/Sw=='
 URL = f'https://registry.npmjs.org/@zxing/browser/-/browser-{VERSION}.tgz'

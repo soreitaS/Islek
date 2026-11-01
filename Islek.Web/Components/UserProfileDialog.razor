@@ -1,0 +1,16 @@
+@inject Microsoft.JSInterop.IJSRuntime JS
+@using Microsoft.JSInterop
+<UiDialog Title="Hesabım" Description="Kullanıcı bilgilerin" Closed="Closed">
+    <div class="modal-body"><dl class="details-list"><div><dt>Ad soyad</dt><dd>@User.DisplayName</dd></div><div><dt>E-posta</dt><dd>@User.Email</dd></div></dl><div class="profile-code"><label>Kullanıcı kodun</label><code>@User.UserId</code><p>İşletme sahibinin seni ekibine ekleyebilmesi için bu kodu paylaşabilirsin.</p><button class="button secondary compact" @onclick="Copy"><UiIcon Name="copy" />Kodu kopyala</button>@if (message is not null) { <p role="status">@message</p> }</div></div>
+    <footer class="modal-footer"><button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
+</UiDialog>
+@code {
+    [Parameter, EditorRequired] public UserInfo User { get; set; } = default!;
+    [Parameter] public EventCallback Closed { get; set; }
+    private string? message;
+    private async Task Copy()
+    {
+        try { await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/ui.js"); await module.InvokeVoidAsync("copyUserCode", User.UserId.ToString("D")); message = "Kullanıcı kodu kopyalandı."; }
+        catch (JSException) { message = "Kod kopyalanamadı. Yukarıdaki kullanıcı kodunu seçip kopyalayabilirsiniz."; }
+    }
+}

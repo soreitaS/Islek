@@ -1,0 +1,60 @@
+@implements IDisposable
+@inject ApiClient Api
+@using static Islek.Web.Components.SaleDetails
+@if (transfer is { } id) { <TransferDetailsDialog TenantId="TenantId" TransferId="id" Closed="() => transfer = null" /> }
+else
+{
+<UiDialog Title="POS komisyon giderleri" Description="POS aktarımında kaydedilen kesintiler" Closed="Closed">
+<div class="modal-body">
+    <form class="statement-filter" @onsubmit="Filter" @onsubmit:preventDefault><div class="field"><label for="commissions-from">Başlangıç tarihi</label><input id="commissions-from" type="date" @bind="from" min="2000-01-01" max="2100-12-31" disabled="@loading" /></div><div class="field"><label for="commissions-to">Bitiş tarihi</label><input id="commissions-to" type="date" @bind="to" min="2000-01-01" max="2100-12-31" disabled="@loading" /></div><button class="button" disabled="@loading">Göster</button><button class="text-button" type="button" disabled="@loading" @onclick="Clear">Tüm tarihler</button></form>
+    <p class="muted small">İşlem tarihine göre listelenir. Komisyon gideri satış/brüt kâr raporuna dahil değildir. KDV ayrıştırılmaz; bankanın kestiği toplam tutar kaydedilir.</p>
+    @if (loading) { <p role="status">POS komisyonları yükleniyor…</p> }
+    else if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="() => Load(offset)">Yeniden dene</button> }
+    else if (data is { } result)
+    {
+        <div class="report-totals"><div><span>Dönem komisyon gideri</span><strong>@Money(result.TotalAmount)</strong></div></div>
+        @if (result.Entries.Count == 0) { <p>Bu tarih aralığında POS komisyon gideri yok.</p> }
+        else
+        {
+            <div class="table-wrap" tabindex="0" role="region" aria-label="POS komisyon giderleri"><table class="data-table commission-table"><thead><tr><th>Transfer / tarih</th><th>POS → banka</th><th>POS çıkışı</th><th>Komisyon</th><th>Bankaya net</th><th><span class="sr-only">İşlem</span></th></tr></thead><tbody>
+            @foreach (var row in result.Entries) { <tr @key="row.TransferId"><td><strong>@row.TransferNumber</strong><small class="receipt-supplier">@row.OperationDate.ToString("dd.MM.yyyy")</small></td><td>@row.SourceCode → @row.TargetCode</td><td>@Money(row.TransferAmount)</td><td>@Money(row.Amount)</td><td>@Money(row.NetAmount)</td><td><button class="text-button" @onclick="() => transfer = row.TransferId">Transfer detayı</button></td></tr> }
+            </tbody></table></div>
+        }
+        <div class="statement-pagination"><span>@result.TotalCount gider · @(result.Entries.Count == 0 ? 0 : result.Offset + 1)–@(result.Offset + result.Entries.Count) gösteriliyor</span><div><button class="button secondary compact" disabled="@(result.Offset == 0)" @onclick="() => Load(Math.Max(0, offset - 50))">Önceki</button><button class="button secondary compact" disabled="@(!result.HasMore)" @onclick="() => Load(offset + 50)">Sonraki</button></div></div>
+    }
+</div><footer class="modal-footer"><button class="button" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+</UiDialog>
+}
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private CommissionPage? data;
+    private DateOnly? from, to, appliedFrom, appliedTo;
+    private int offset;
+    private Guid? transfer;
+    private bool loading, disposed;
+    private string? error;
+    protected override Task OnInitializedAsync() => Load(0);
+    private async Task Filter()
+    {
+        if (loading || disposed) return;
+        if (from > to || from.HasValue && !FinanceText.Date(from) || to.HasValue && !FinanceText.Date(to)) { error = "Geçerli tarih aralığı girin."; return; }
+        appliedFrom = from; appliedTo = to; await Load(0);
+    }
+    private async Task Clear() { if (loading || disposed) return; from = to = appliedFrom = appliedTo = null; await Load(0); }
+    private async Task Load(int next)
+    {
+        if (loading || disposed) return;
+        loading = true; error = null; offset = next;
+        try
+        {
+            var query = $"offset={next}&limit=50" + (appliedFrom is { } f ? $"&from={f:yyyy-MM-dd}" : "") + (appliedTo is { } t ? $"&to={t:yyyy-MM-dd}" : "");
+            var result = await Api.GetAsync<CommissionPage>($"api/v1/tenants/{TenantId}/pos-commission-expenses?{query}", lifetime.Token); if (!disposed) data = result;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

@@ -1,0 +1,64 @@
+@implements IDisposable
+@inject ApiClient Api
+@using System.Net
+<UiDialog Title="@(Reactivate ? "İşletme erişimini etkinleştir" : "İşletme erişimini kaldır")" Description="Bu işlem daha sonra geri alınabilir." Busy="busy" Closed="Closed">
+    <div class="modal-body">
+        @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+        @if (loading) { <p role="status">Güncel üyelik yükleniyor…</p> }
+        else if (review || member is null) { <p>Önce güncel üyeliği kontrol edin. İşlem otomatik tekrar gönderilmez.</p><button class="button secondary" @onclick="Load">Güncel üyeliği kontrol et</button> }
+        else if (CanChange)
+        {
+            <p class="confirm-copy"><strong>@member.DisplayName</strong>@if (Reactivate) { <span> bu işletmeye salt okunur çalışan olarak yeniden erişebilecek. Önceki kasiyer izinleri açılmaz; gerekiyorsa ayrıca yetki verin.</span> } else { <span> bu işletmenin ürün, cari ve satış verilerine artık erişemeyecek. Kullanıcının kendi hesabı korunacak. Satış izinleri temizlenecek.</span> }</p>
+        }
+        else { <p>@(member.Role == "Owner" ? "İşletme sahibi bu akıştan değiştirilemez." : member.IsActive ? "Üyenin erişimi zaten etkin. İşlem yapılmadı." : "Üyenin erişimi zaten kapalı. İşlem yapılmadı.")</p> }
+    </div><footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">@(CanChange && !review ? "Vazgeç" : "Tamam")</button>@if (!loading && !review && CanChange) { <button class="button @(Reactivate ? "" : "danger")" disabled="@busy" @onclick="Submit">@(busy ? "Kaydediliyor…" : Reactivate ? "Erişimi etkinleştir" : "Erişimi kaldır")</button> }</footer>
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid MemberId { get; set; }
+    [Parameter] public bool Reactivate { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback Saved { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private MemberInfo? member;
+    private bool loading, busy, review, disposed;
+    private string? error;
+    private bool CanChange => member is { Role: not "Owner" } m && (Reactivate ? !m.IsActive : m.IsActive);
+    protected override Task OnInitializedAsync() => Load();
+    private async Task Load()
+    {
+        if (loading || busy || disposed) return;
+        loading = true; error = null;
+        try
+        {
+            var rows = await Api.GetAsync<List<MemberInfo>>($"api/v1/tenants/{TenantId}/memberships", lifetime.Token); if (disposed) return;
+            member = rows.SingleOrDefault(x => x.Id == MemberId) ?? throw new ApiException(HttpStatusCode.NotFound, "Ekip üyesi bulunamadı."); review = false;
+        }
+        catch (ApiException ex) { error = ex.Message; review = true; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task Submit()
+    {
+        if (loading || busy || disposed || review || !CanChange) return;
+        busy = true; error = null;
+        try
+        {
+            var path = $"api/v1/tenants/{TenantId}/memberships";
+            if (Reactivate)
+            {
+                var result = await Api.PostAsync<MemberInfo>(path, new { userId = member!.UserId });
+                if (result.Id != member.Id || result.UserId != member.UserId) throw new ApiException(0, "Üyelik sonucu doğrulanamadı.");
+            }
+            else await Api.DeleteAsync($"{path}/{MemberId}");
+            if (!disposed) await Saved.InvokeAsync();
+        }
+        catch (ApiException ex)
+        {
+            review = true;
+            error = (int)ex.Status == 0 || (int)ex.Status >= 500 ? "Üyelik işleminin sonucu doğrulanamadı. Tekrar işlem yapmadan önce güncel üyeliği kontrol edin." : ex.Message;
+        }
+        finally { busy = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

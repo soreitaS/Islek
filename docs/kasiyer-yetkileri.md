@@ -1,5 +1,7 @@
 # Kasiyer yetkileri
 
+Blazor’da `http://localhost:5289/members` → **Ekip → Kasiyer yetkileri** kullanılır. Rol/izin/iskonto, zorunlu neden ve son değişiklikler mevcut API sürüm kontrolüyle bağlıdır. Üye ekleme, erişimi kaldırma/yeniden açma ve kullanıcı kodu kopyalama da Blazor içindedir. Yeni migration gerekmez.
+
 İşletme sahibi, **Ekip → çalışanın satırında Kasiyer yetkileri** üzerinden çalışma rolünü seçer. Çalışan önce kendi hesabını oluşturmalı ve kullanıcı koduyla ekibe eklenmelidir. Varsayılan `Employee` rolü salt okunurdur; satış yapmaz.
 
 ## Kullanım
@@ -63,6 +65,6 @@ Değişiklik, önceki/sonraki izinler, kullanıcı, zaman ve gerekçeyle aynı t
 
 Migration: `AddCashierSalesPermissions`. Yerelde `python3 scripts/dev-db.py migrate`; API yeniden başlatılmalıdır. API açılışında otomatik migration yapılmaz.
 
-Doğrulama: `python3 scripts/dev-db.py test` ve `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --cashier-only`. Testler sunucu izinlerini, başkasının satışına erişimi, fiyat/KDV/iskonto sınırlarını, veresiye/tahsilat/iade ayrımını, yetki iptalini, sürüm/geçmişi, RLS ve gerçek arayüzü kapsar.
+Doğrulama: `python3 scripts/dev-db.py test` ve `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`. Testler sunucu izinlerini, başkasının satışına erişimi, fiyat/KDV/iskonto sınırlarını, veresiye/tahsilat/iade ayrımını, yetki iptalini, sürüm/geçmişi, RLS ve gerçek arayüzü kapsar.
 
 [Gün sonu kasa sayımı ve mutabakatı](gun-sonu-kasa-sayimi.md) eklendi: beklenen/sayılan nakit, gerekçeli fark ve kullanıcı bazında nakit hareket özeti. İşletme sahibi kullanır; kasiyerin hesap bakiyelerini görme sınırı korunur.

@@ -17,11 +17,25 @@ public sealed class AuthenticationTests(PostgresFixture database) : IClassFixtur
         using var page = await client.GetAsync("/");
         await ApiHarness.StatusAsync(page, HttpStatusCode.OK);
         Assert.Equal("text/html", page.Content.Headers.ContentType?.MediaType);
-        Assert.Contains("İşlek", await page.Content.ReadAsStringAsync());
+        var html = await page.Content.ReadAsStringAsync();
+        Assert.Contains("İşlek", html);
+        Assert.Contains("blazor.webassembly.js", html);
+        Assert.DoesNotContain("/assets/app.js", html);
         Assert.Contains("script-src 'self'", page.Headers.GetValues("Content-Security-Policy").Single());
         Assert.Equal("nosniff", page.Headers.GetValues("X-Content-Type-Options").Single());
-        foreach (var asset in new[] { "app.js", "api.js", "views.js", "icons.js", "app.css", "favicon.svg" })
-            await ApiHarness.StatusAsync(await client.GetAsync("/assets/" + asset), HttpStatusCode.OK);
+        foreach (var asset in new[] { "/assets/app.css", "/assets/favicon.svg", "/js/ui.js", "/assets/sale-summary.css", "/assets/sale-summary.js", "/assets/whatsapp.js" })
+            await ApiHarness.StatusAsync(await client.GetAsync(asset), HttpStatusCode.OK);
+        foreach (var removed in new[] { "app.js", "api.js", "views.js", "icons.js", "sale-totals.js" })
+        {
+            using var response = await client.GetAsync("/assets/" + removed);
+            Assert.True(response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Unauthorized);
+        }
+        using var oldLink = await client.GetAsync("/ui/sales?id=123");
+        Assert.Equal(HttpStatusCode.TemporaryRedirect, oldLink.StatusCode);
+        Assert.Equal("/sales?id=123", oldLink.Headers.Location?.OriginalString);
+        using var missingApi = await client.GetAsync("/api/v1/not-a-route");
+        Assert.Equal(HttpStatusCode.NotFound, missingApi.StatusCode);
+        Assert.DoesNotContain("blazor.webassembly", await missingApi.Content.ReadAsStringAsync());
         await ApiHarness.StatusAsync(await client.GetAsync("/api/v1/tenants"), HttpStatusCode.Unauthorized);
         await ApiHarness.StatusAsync(await client.GetAsync($"/api/v1/tenants/{Guid.NewGuid()}/products"), HttpStatusCode.Unauthorized);
     }

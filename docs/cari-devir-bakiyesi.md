@@ -2,7 +2,7 @@
 
 **Cariler → cari detayını aç → Devir bakiyesi** yolundan, uygulamaya geçmeden önceki müşteri/tedarikçi bakiyesini kaydedebilirsiniz. İşletme sahibi kullanır. Genel Müşteri kartına devir girilemez.
 
-Blazor arayüzünde de `http://localhost:5289/ui/parties` → **Detay → Devir bakiyesi** üzerinden kullanılır. Mevcut API ve aynı bekleyen işlem alanı kullanılır; UI geçişi için yeni migration gerekmez.
+Blazor arayüzünde de `http://localhost:5289/parties` → **Detay → Devir bakiyesi** üzerinden kullanılır. Mevcut API ve aynı bekleyen işlem alanı kullanılır; UI geçişi için yeni migration gerekmez.
 
 ## Kullanım
 
@@ -52,7 +52,7 @@ Başarı ilk komutta `201`, aynı komut tekrarında `200`; eski sürüm `409 par
 
 `party_opening_balances`, ilgili `party_movements` fark hareketi ve `party_opening_outbox` aynı transaction içinde yazılır. Ortak işletme kilidi, rol başına sürüm ve belge numarası eşzamanlı kayıtları korur. Outbox başarısızsa hepsi geri alınır. Kayıtlar değiştirilemez; tenant filtreleri, FORCE RLS ve uygulamada yalnız SELECT/INSERT izinleri uygulanır. Satış ve alış raporları devir belgelerini ciroya/maliyete katmaz.
 
-Migration: `AddPartyOpeningBalances`. `python3 scripts/dev-db.py migrate` ardından API yeniden başlatılır. Test: `python3 scripts/dev-db.py test`; arayüz: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --party-openings-only`.
+Migration: `AddPartyOpeningBalances`. `python3 scripts/dev-db.py migrate` ardından API yeniden başlatılır. Test: `python3 scripts/dev-db.py test`; arayüz: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`.
 
 Müşteri devir kalemine tahsilat, [Toplu tahsilat](toplu-tahsilat.md) ekranından bağlanabilir. Devir, tahsil edilmiş toplamın altına indirilemez. Tedarikçi devrine ödeme ve avans mahsubu ayrı kapsamdır; mevcut tedarikçi ödemesi alış belgesine bağlı çalışmaya devam eder.
 

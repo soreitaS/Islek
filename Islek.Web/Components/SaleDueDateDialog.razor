@@ -1,0 +1,118 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject SaleCommunicationPendingStore Store
+@using Microsoft.JSInterop
+@using System.Net
+@using System.Text.Json
+@using static Islek.Web.Services.SaleCommunicationPendingStore
+
+<UiDialog Title="Vade düzenle" Description="@(state?.Number ?? pending?.SaleNumber ?? "Satış vadesi")" Busy="busy" Closed="Closed">
+    <div class="modal-body">
+        @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+        @if (loading) { <p role="status">Vade bilgisi yükleniyor…</p> }
+        else if (pending is { } command)
+        {
+            var value = command.Payload.Deserialize<SaleDueDateCommand>(Json)!;
+            <p>Önceki işlemin sonucu henüz doğrulanmadı. Aynı kaydı kontrol etmek ikinci değişiklik oluşturmaz.</p><p>İstenen vade: <strong>@Date(value.DueDate)</strong></p><p>@value.Reason</p>
+        }
+        else if (state is null || review)
+        { <button class="button secondary" @onclick="Load">Güncel vade bilgisini yükle</button> }
+    </div>
+    @if (!loading && pending is null && state is not null && !review)
+    {
+        <form @onsubmit="Submit" @onsubmit:preventDefault><fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">Vade değişikliği</legend><div class="modal-body">
+            <p>Güncel vade: <strong>@Date(state.DueDate)</strong></p>
+            <div class="field"><label for="edit-due-date">Yeni vade tarihi (isteğe bağlı)</label><input id="edit-due-date" type="date" @bind="due" min="@state.OperationDate.ToString("yyyy-MM-dd")" max="2100-12-31" /><small>Boş bırakırsanız satış vadesiz olur.</small></div>
+            <div class="field"><label for="edit-due-reason">Vade değişiklik nedeni</label><textarea id="edit-due-reason" @bind="reason" maxlength="500" required rows="3"></textarea></div>
+            <p class="muted small">Değişiklik kullanıcı ve zaman bilgisiyle saklanır. Önceden oluşturulan paylaşım bağlantılarının içeriği değişmez.</p>
+        </div><footer class="modal-footer"><button class="button secondary" type="button" @onclick="() => Closed.InvokeAsync()">Vazgeç</button><button class="button" type="submit">@(busy ? "Kaydediliyor…" : "Vadeyi kaydet")</button></footer></fieldset></form>
+    }
+    @if (!loading && state is not null)
+    {
+        <section class="modal-body payment-history"><h3>Vade değişiklik geçmişi</h3><p>İlk vade: @Date(state.InitialDueDate)</p>
+            @foreach (var entry in state.Entries) { <article @key="entry.Id"><strong>@Date(entry.PreviousDueDate) → @Date(entry.DueDate)</strong><p>@entry.Reason</p><p class="muted small">@entry.CreatedByName · @Timestamp(entry.CreatedAtUtc) · Türkiye saati</p></article> }
+            @if (state.Entries.Count == 0) { <p class="muted">Henüz vade değişikliği yok.</p> }
+        </section>
+    }
+    @if (pending is not null || loading || state is null || review)
+    {
+        <footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Satış detayına dön</button>@if (pending is not null) { <button class="button" disabled="@busy" @onclick="Send">@(busy ? "Kontrol ediliyor…" : "Kaydı kontrol et / tekrar dene")</button> }</footer>
+    }
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid SaleId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<Guid> Saved { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private SaleDueDateState? state;
+    private PendingSaleCommunication? pending;
+    private Guid user;
+    private DateOnly? due;
+    private string reason = "";
+    private string? error;
+    private bool loading, busy, review, disposed;
+    public static string Date(DateOnly? date) => date?.ToString("dd.MM.yyyy") ?? "Belirtilmedi";
+    public static string Timestamp(DateTimeOffset date) => TimeZoneInfo.ConvertTimeBySystemTimeZoneId(date, "Europe/Istanbul").ToString("dd.MM.yyyy HH:mm", CultureInfo.GetCultureInfo("tr-TR"));
+    protected override async Task OnInitializedAsync() { user = Session.User!.UserId; await Load(); }
+    private async Task Load()
+    {
+        if (loading || busy || disposed) return;
+        loading = true; error = null; state = null;
+        try
+        {
+            pending = await Store.ReadAsync(user, TenantId, "due-date");
+            state = await Api.GetAsync<SaleDueDateState>($"api/v1/tenants/{TenantId}/sales/{pending?.SaleId ?? SaleId}/due-date", lifetime.Token);
+            if (disposed) return;
+            due = state.DueDate; reason = ""; review = false;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task Submit()
+    {
+        if (busy || loading || state is null || review || pending is not null || disposed) return;
+        error = null;
+        if (due == state.DueDate) { error = "Vade değişmedi. Farklı bir tarih seçin veya mevcut vadeyi kaldırın."; return; }
+        if (due < state.OperationDate || due > new DateOnly(2100, 12, 31) || string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 500) { error = "Geçerli vade ve en fazla 500 karakterlik değişiklik nedeni girin."; return; }
+        busy = true;
+        try
+        {
+            var key = Guid.NewGuid();
+            pending = await Store.ReserveAsync(user, TenantId, "due-date", key, state.SaleId, state.Number, new SaleDueDateCommand(due, state.Revision, reason.Trim()));
+            if (pending.Key == key) await Post();
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Send()
+    {
+        if (busy || pending is null || disposed) return;
+        busy = true; error = null;
+        try { await Post(); }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Post()
+    {
+        var command = pending!;
+        try
+        {
+            var result = await Api.PostWithKeyAsync<DueDateEntry>($"api/v1/tenants/{TenantId}/sales/{command.SaleId}/due-date", command.Payload, command.Key);
+            if (result.Id != command.Key) throw new ApiException(0, "Vade değişikliği doğrulanamadı.");
+            await Store.ClearAsync(user, TenantId, "due-date", command); pending = null;
+            if (!disposed) await Saved.InvokeAsync(command.SaleId);
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Message;
+            if (ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound || ex.Code == "due_date_changed")
+            { await Store.ClearAsync(user, TenantId, "due-date", command); pending = null; review = true; }
+            else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Vade değişikliğinin sonucu doğrulanamadı. Aynı kaydı kontrol edin.";
+        }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

@@ -1,5 +1,7 @@
 # Satış ve brüt kâr raporu
 
+Blazor’da **Genel bakış → Satış raporu** veya **Satışlar → Satış raporu** kullanılabilir. Tarih filtresi, bütün dönem toplamları ve 50’lik ürün sayfalaması mevcut API üzerinden çalışır. Yeni migration gerekmez; yalnız işletme sahibine açıktır.
+
 Rider’da İşlek API’yi Run ile açın. İşletme sahibi olarak **Genel bakış → Satış raporu** veya **Satışlar → Satış raporu** düğmesini kullanın. Başlangıç görünümü bu ayın ilk günü–bugün aralığıdır. Tarihleri değiştirip Göster’e basın; Tüm tarihler sınırları kaldırır. Çalışan bu raporu göremez ve API’ye erişemez.
 
 ## Hesaplama

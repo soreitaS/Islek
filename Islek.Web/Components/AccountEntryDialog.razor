@@ -1,0 +1,152 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject FinancePendingStore Store
+@inject SalePendingStore Dates
+@using Microsoft.JSInterop
+@using System.Net
+@using System.Text.Json
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Services.FinancePendingStore
+
+<UiDialog Title="@(pending is not null ? Transfer ? "Transfer sonucunu kontrol et" : "Hesap açılışı sonucunu kontrol et" : Transfer ? "Hesaplar arası transfer" : "Hesap ekle")" Description="@(Transfer ? "Kaynak tutarı, varsa komisyon ve hedefe net girişi kaydet." : "Açılış bakiyesiyle yeni bir hesap oluştur.")" Busy="busy" Closed="Closed">
+    @if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p></div> }
+    @if (loading) { <div class="modal-body"><p role="status">Hesap bilgileri yükleniyor…</p></div> }
+    else if (pending is { } command)
+    {
+        <div class="modal-body"><p>Önceki isteğin sonucu henüz doğrulanmadı. Aynı komutu kontrol etmek ikinci kayıt oluşturmaz. Kapatmak bekleyen kaydı silmez.</p><dl class="details-list">
+        @if (Transfer)
+        {
+            var body = command.Payload.Deserialize<TransferBody>(Json)!;
+            <div><dt>Kaynak hesap</dt><dd>@(command.SourceCode ?? "Önceki kayıtta seçilmiş kaynak hesap")</dd></div><div><dt>Hedef hesap</dt><dd>@(command.TargetCode ?? "Önceki kayıtta seçilmiş hedef hesap")</dd></div><div><dt>Kaynak çıkışı</dt><dd>@Money(body.Amount)</dd></div><div><dt>Komisyon</dt><dd>@Money(body.CommissionAmount)</dd></div><div><dt>Hedefe net giriş</dt><dd>@Money(body.Amount - body.CommissionAmount)</dd></div><div><dt>Transfer tarihi</dt><dd>@body.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Açıklama</dt><dd>@(body.Description ?? "—")</dd></div>
+        }
+        else
+        {
+            var body = command.Payload.Deserialize<OpenAccountBody>(Json)!;
+            <div><dt>Hesap</dt><dd>@body.Code · @body.Name</dd></div><div><dt>Tür</dt><dd>@FinanceText.Kind(body.Kind)</dd></div><div><dt>Açılış tarihi</dt><dd>@body.OpeningDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Açılış bakiyesi</dt><dd>@Money(body.OpeningBalance)</dd></div><div><dt>Açıklama</dt><dd>@(body.Description ?? "—")</dd></div>
+        }
+        </dl></div><footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Kapat</button><button class="button" disabled="@busy" @onclick="Retry">@(busy ? "Kontrol ediliyor…" : "Kaydı kontrol et / tekrar dene")</button></footer>
+    }
+    else if (!ready || review)
+    {
+        <div class="modal-body"><p>Güncel bilgileri kontrol edip yeniden deneyin.</p><button class="button secondary" @onclick="Initialize">Güncel hesap bilgilerini yükle</button></div><footer class="modal-footer"><button class="button secondary" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+    }
+    else
+    {
+        <EditForm Model="input" OnValidSubmit="Submit" @key="input"><fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">@(Transfer ? "Transfer bilgileri" : "Hesap açılış bilgileri")</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+        @if (!Transfer)
+        {
+            <div class="field"><label for="account-code">Hesap kodu</label><InputText id="account-code" @bind-Value="input.Code" maxlength="64" placeholder="Örn. KASA-01" /></div>
+            <div class="field"><label for="account-name">Hesap adı</label><InputText id="account-name" @bind-Value="input.Name" maxlength="200" placeholder="Örn. Mağaza kasası" /></div>
+            <div class="field"><label for="account-kind">Hesap türü</label><InputSelect id="account-kind" @bind-Value="input.Kind"><option value="Cash">Nakit kasa</option><option value="Bank">Banka</option><option value="Pos">POS</option></InputSelect></div>
+            <div class="field"><label for="account-date">Açılış tarihi</label><InputDate id="account-date" @bind-Value="input.OperationDate" min="2000-01-01" max="2100-12-31" /></div>
+            <div class="field"><label for="account-balance">Açılış bakiyesi (₺)</label><SaleNumber id="account-balance" @bind-Value="input.Amount" /><small>En fazla iki ondalık. Banka/POS eksi açılabilir; nakit kasa eksi açılamaz.</small></div>
+            <div class="field"><label for="account-description">Açılış açıklaması</label><InputText id="account-description" @bind-Value="input.Description" maxlength="500" /></div>
+            <p class="muted small">Açılış kaydı kesinleşir; bu aşamada düzenleme/silme yoktur. Bakiye açılış tarihindeki devir tutarıdır, yeni bir satış veya gelir değildir.</p>
+        }
+        else
+        {
+            @if (input.Accounts.Count < 2) { <p class="muted small">Transfer için en az iki hesap oluşturun.</p> }
+            <div class="field"><label for="transfer-source">Kaynak hesap</label><InputSelect id="transfer-source" @bind-Value="input.SourceAccountId" @bind-Value:after="AccountsChanged"><option value="">Paranın çıktığı hesabı seçin</option>@foreach (var a in input.Accounts) { <option value="@a.Id">@a.Code · @a.Name (@Money(a.Balance))</option> }</InputSelect></div>
+            <div class="field"><label for="transfer-target">Hedef hesap</label><InputSelect id="transfer-target" @bind-Value="input.TargetAccountId" @bind-Value:after="AccountsChanged"><option value="">Paranın girdiği hesabı seçin</option>@foreach (var a in input.Accounts.Where(x => x.Id != input.SourceAccountId)) { <option value="@a.Id">@a.Code · @a.Name (@Money(a.Balance))</option> }</InputSelect></div>
+            <div class="field"><label for="transfer-amount">Transfer tutarı (₺)</label><SaleNumber id="transfer-amount" @bind-Value="input.Amount" /></div>
+            @if (input.CanCommission) { <div class="field"><label for="transfer-commission">Komisyon tutarı (₺)</label><SaleNumber id="transfer-commission" @bind-Value="input.CommissionAmount" /><small>Yalnızca POS → banka. Toplam kesintiyi girin; transfer tutarından küçük olmalıdır.</small></div> }
+            <p class="transfer-preview" aria-live="polite">@if (input.NetAmount is { } net) { <span>Kaynak çıkışı: @Money(input.Amount!.Value) · Komisyon: @Money(input.CommissionAmount!.Value) · Hedefe net: @Money(net)</span> } else { <span>Kaynak çıkışı ve hedefe net giriş, geçerli tutar girildiğinde gösterilir.</span> }</p>
+            <div class="field"><label for="transfer-date">Transfer tarihi</label><InputDate id="transfer-date" @bind-Value="input.OperationDate" min="@input.MinimumDate.ToString("yyyy-MM-dd")" max="2100-12-31" /></div>
+            <div class="field"><label for="transfer-description">Transfer açıklaması</label><InputText id="transfer-description" @bind-Value="input.Description" maxlength="500" /></div>
+            <p class="muted small">POS → banka aktarımında komisyon girilebilir. Kaynak bakiyesi toplam çıkışı karşılamalıdır. Banka transferi başlatmaz; gerçekleşen para hareketini kaydeder. Kesinleşen transfer değiştirilemez/silinemez.</p>
+        }
+        </div><footer class="modal-footer"><button class="button secondary" type="button" @onclick="() => Closed.InvokeAsync()">Vazgeç</button><button class="button" type="submit" disabled="@(Transfer && input.Accounts.Count < 2)">@(busy ? "Kaydediliyor…" : Transfer ? "Transferi kaydet" : "Hesabı kaydet")</button></footer></fieldset></EditForm>
+    }
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public bool Transfer { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<Guid> Saved { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private FinanceEntryInput input = new();
+    private FinancePendingCommand? pending;
+    private Guid user;
+    private string Kind => Transfer ? "transfer" : "account";
+    private bool loading, busy, ready, review, disposed, initialized;
+    private string? error;
+    protected override async Task OnInitializedAsync() { user = Session.User!.UserId; await Initialize(); }
+    private async Task Initialize()
+    {
+        if (loading || busy || disposed) return;
+        loading = true; ready = false; error = null; var ct = lifetime.Token;
+        try
+        {
+            pending = await Store.ReadAsync(user, TenantId, Kind); if (disposed || pending is not null) return;
+            var accounts = new List<FinancialAccountInfo>();
+            if (Transfer) for (var offset = 0; ;)
+            {
+                var page = await Api.GetAsync<FinancialAccountPage>($"api/v1/tenants/{TenantId}/financial-accounts?offset={offset}&limit=100", ct);
+                if (page.Offset != offset || page.HasMore && page.Entries.Count == 0) throw new InvalidOperationException("Hesap listesi yüklenemedi.");
+                accounts.AddRange(page.Entries); if (!page.HasMore) break; offset += page.Entries.Count;
+            }
+            var today = await Dates.TodayAsync(); if (disposed) return;
+            input = new() { IsTransfer = Transfer, Accounts = accounts, Code = input.Code, Name = input.Name, Kind = input.Kind,
+                Description = input.Description, Amount = initialized ? input.Amount : Transfer ? null : 0,
+                CommissionAmount = initialized ? input.CommissionAmount : 0, OperationDate = initialized ? input.OperationDate : today,
+                SourceAccountId = input.SourceAccountId, TargetAccountId = input.TargetAccountId };
+            initialized = true; ready = true; review = false;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private void AccountsChanged() { if (input.SourceAccountId == input.TargetAccountId) input.TargetAccountId = null; if (!input.CanCommission) input.CommissionAmount = 0; }
+    private async Task Submit()
+    {
+        if (busy || loading || !ready || review || disposed || pending is not null) return;
+        busy = true; error = null;
+        try
+        {
+            var candidate = new FinancePendingCommand(Guid.NewGuid(), JsonSerializer.SerializeToElement(input.ToRequest(), Json),
+                SourceCode: input.Source is { } source ? $"{source.Code} · {source.Name}" : null, TargetCode: input.Target is { } target ? $"{target.Code} · {target.Name}" : null);
+            pending = await Store.ReserveAsync(user, TenantId, Kind, candidate);
+            if (pending.Key == candidate.Key) await Post();
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Retry()
+    {
+        if (busy || disposed || pending is null) return;
+        busy = true; error = null;
+        try { await Post(); }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Post()
+    {
+        var command = pending!;
+        try
+        {
+            var path = $"api/v1/tenants/{TenantId}/{(Transfer ? "account-transfers" : "financial-accounts")}";
+            Guid id;
+            if (Transfer)
+            {
+                var result = await Api.PostWithKeyAsync<TransferInfo>(path, command.Payload, command.Key);
+                var body = command.Payload.Deserialize<TransferBody>(Json)!;
+                if (result.SourceAccountId != body.SourceAccountId || result.TargetAccountId != body.TargetAccountId) throw new ApiException(0, "Transfer sonucu doğrulanamadı.");
+                id = result.Id;
+            }
+            else id = (await Api.PostWithKeyAsync<FinancialAccountDetails>(path, command.Payload, command.Key)).Account.Id;
+            if (id != command.Key) throw new ApiException(0, "Hesap işlemi sonucu doğrulanamadı.");
+            await Store.ClearAsync(user, TenantId, Kind, command); pending = null;
+            if (!disposed) await Saved.InvokeAsync(id);
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Message;
+            if (ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound || ex.Code is "account_code_exists" or "insufficient_transfer_balance" or "insufficient_cash")
+            { await Store.ClearAsync(user, TenantId, Kind, command); pending = null; ready = false; review = true; }
+            else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Hesap işleminin sonucu doğrulanamadı. Yeni kayıt oluşturmayın; aynı kaydı kontrol edin.";
+        }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

@@ -10,7 +10,7 @@ public sealed class StockCountPendingStore(IJSRuntime js) : IAsyncDisposable
     private IJSObjectReference? module;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public event Action? Changed;
-    private async Task<IJSObjectReference> Module() => module ??= await js.InvokeAsync<IJSObjectReference>("import", "/ui/js/ui.js");
+    private async Task<IJSObjectReference> Module() => module ??= await js.InvokeAsync<IJSObjectReference>("import", "/js/ui.js");
     private static string Slot(Guid user, Guid tenant) => $"islek.pendingStockCount.{user:D}.{tenant:D}";
     public async Task<DateOnly> TodayAsync() => DateOnly.ParseExact(await (await Module()).InvokeAsync<string>("todayInIstanbul"), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
     public async Task<PendingStockCount?> ReadAsync(Guid user, Guid tenant)

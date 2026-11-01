@@ -1,5 +1,7 @@
 # Satış iadesi
 
+Blazor’da `http://localhost:5289/sales` → **Detay → Ürün iadesi** açılır. İade edilebilir miktarlar güncel olarak okunur; satıştaki satır numarası aynı ürünün farklı satırlarını ayırır. Geçmiş ve sonucu belirsiz isteği aynı komutla kontrol etme desteklenir. İşletme sahibi veya kendi satışında iade izni olan kasiyer kullanır. Bu taşıma yeni migration gerektirmez.
+
 Rider’da çalışan uygulamayı **Stop → Run** ile yeniden başlatın. Yeni veritabanlarında `python3 scripts/dev-db.py migrate` çalıştırılır; geliştirme veritabanına `AddSaleReturns` uygulanır.
 
 1. **Satışlar → Detay → Ürün iadesi** açın.

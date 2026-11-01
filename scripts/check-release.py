@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+import urllib.error
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,8 +64,20 @@ def main():
                         time.sleep(0.1)
                 else:
                     raise RuntimeError('Published app did not become ready; inspect CHECK.log.')
-                with get('/assets/app.js') as response:
-                    assert response.status == 200 and b'whatsapp' in response.read()
+                with get('/') as response:
+                    html=response.read().decode('utf-8')
+                    assert response.status == 200 and '<base href="/">' in html and 'blazor.webassembly.js' in html
+                    assert 'wasm-unsafe-eval' in response.headers.get('Content-Security-Policy','')
+                for asset in ('/assets/app.css','/js/ui.js','/assets/whatsapp.js','/assets/sale-summary.css','/assets/sale-summary.js'):
+                    with get(asset) as response:
+                        assert response.status==200 and '<html' not in response.read().decode('utf-8').lower()
+                for removed in ('/assets/app.js','/assets/views.js','/assets/api.js','/assets/icons.js'):
+                    try:
+                        get(removed)
+                    except urllib.error.HTTPError as error:
+                        assert error.code in (401,404)
+                    else:
+                        raise AssertionError('Removed legacy asset is still served: '+removed)
                 with get('/api/v1/auth/csrf') as response:
                     assert json.load(response)['requestToken']
                     assert any('secure' in value.lower() for value in response.headers.get_all('Set-Cookie', []))

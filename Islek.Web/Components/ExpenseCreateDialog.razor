@@ -1,0 +1,130 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject FinancePendingStore Store
+@inject SalePendingStore Dates
+@using Microsoft.JSInterop
+@using System.Net
+@using System.Text.Json
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Services.FinancePendingStore
+
+@if (createAccount)
+{
+    <AccountEntryDialog TenantId="TenantId" Closed="BackFromAccount" Saved="AccountSaved" />
+}
+else
+{
+<UiDialog Title="@(pending is null ? "İşletme gideri ekle" : "Gider sonucunu kontrol et")" Description="Ödenmiş gideri ve paranın çıktığı hesabı kaydet." Busy="busy" Closed="Closed">
+    @if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p></div> }
+    @if (loading) { <div class="modal-body"><p role="status">Ödeme hesapları yükleniyor…</p></div> }
+    else if (pending is { } command)
+    {
+        var body = command.Payload.Deserialize<ExpenseBody>(Json)!;
+        <div class="modal-body"><p>Önceki isteğin sonucu henüz doğrulanmadı. Aynı kaydı kontrol etmek ikinci gider veya hesap çıkışı oluşturmaz. Kapatmak bekleyen kaydı silmez.</p><dl class="details-list"><div><dt>Kategori</dt><dd>@ExpenseText.Category(body.Category)</dd></div><div><dt>Açıklama</dt><dd>@body.Description</dd></div><div><dt>Tutar</dt><dd>@Money(body.Amount)</dd></div><div><dt>Ödenen hesap</dt><dd>@(command.AccountCode ?? "Önceki kayıtta seçilmiş hesap")</dd></div><div><dt>Gider / ödeme tarihi</dt><dd>@body.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Belge / referans</dt><dd>@(body.Reference ?? "—")</dd></div></dl></div>
+        <footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Kapat</button><button class="button" disabled="@busy" @onclick="Retry">@(busy ? "Kontrol ediliyor…" : "Kaydı kontrol et / tekrar dene")</button></footer>
+    }
+    else if (!ready || review)
+    {
+        <div class="modal-body"><p>Gideri ve ödeme hesaplarını güncel bilgilerle yeniden kontrol edin.</p><button class="button secondary" @onclick="Initialize">Güncel gider bilgilerini yükle</button></div><footer class="modal-footer"><button class="button secondary" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+    }
+    else
+    {
+        <EditForm Model="input" OnValidSubmit="Submit" @key="input"><fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">İşletme gideri bilgileri</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+            <div class="field"><label for="expense-category">Gider kategorisi</label><InputSelect id="expense-category" @bind-Value="input.Category">@foreach (var category in ExpenseText.Categories) { <option value="@category.Key">@category.Title</option> }</InputSelect></div>
+            <div class="field"><label for="expense-description">Gider açıklaması</label><InputText id="expense-description" @bind-Value="input.Description" maxlength="500" placeholder="Örn. Ekim ayı mağaza kirası" /></div>
+            <div class="field"><label for="expense-account">Ödenen hesap</label><InputSelect id="expense-account" @bind-Value="input.AccountId"><option value="">Nakit kasa veya banka seçin</option>@foreach (var a in input.Accounts) { <option value="@a.Id">@a.Code · @a.Name (@Money(a.Balance))</option> }</InputSelect></div>
+            <div class="field"><label for="expense-amount">Gider tutarı (₺)</label><SaleNumber id="expense-amount" @bind-Value="input.Amount" /><small>Ödenen toplam tutarı girin; KDV ayrıştırılmaz.</small></div>
+            <div class="field"><label for="expense-date">Gider / ödeme tarihi</label><InputDate id="expense-date" @bind-Value="input.OperationDate" min="@input.MinimumDate.ToString("yyyy-MM-dd")" max="2100-12-31" /></div>
+            <div class="field"><label for="expense-reference">Belge / referans (isteğe bağlı)</label><InputText id="expense-reference" @bind-Value="input.Reference" maxlength="200" /></div>
+            <p class="muted small">Nakit kasa eksiye düşemez. Banka hesabı eksi bakiyeye geçebilir. Bu kayıt bir ödeme emri veya resmî belge oluşturmaz. Kesinleşen gider bu aşamada düzenlenemez/silinemez.</p>
+            @if (input.Accounts.Count == 0) { <p>Önce bir kasa veya banka hesabı oluşturun.</p> }
+            <button class="text-button" type="button" @onclick="() => createAccount = true">Hesap oluştur</button>
+        </div><footer class="modal-footer"><button class="button secondary" type="button" @onclick="() => Closed.InvokeAsync()">Vazgeç</button><button class="button" type="submit" disabled="@(input.Accounts.Count == 0)">@(busy ? "Kaydediliyor…" : "Gideri kaydet")</button></footer></fieldset></EditForm>
+    }
+</UiDialog>
+}
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<Guid> Saved { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private ExpenseInput input = new();
+    private FinancePendingCommand? pending;
+    private Guid user;
+    private bool loading, busy, ready, review, disposed, createAccount;
+    private string? error;
+    protected override async Task OnInitializedAsync() { user = Session.User!.UserId; await Initialize(); }
+    private async Task BackFromAccount() { createAccount = false; await Initialize(); }
+    private async Task AccountSaved(Guid id)
+    {
+        createAccount = false; await Initialize();
+        if (!disposed && pending is null && input.Accounts.Any(x => x.Id == id)) input.AccountId = id;
+    }
+    private async Task Initialize()
+    {
+        if (loading || busy || disposed) return;
+        loading = true; ready = false; error = null; var ct = lifetime.Token;
+        try
+        {
+            pending = await Store.ReadAsync(user, TenantId, "expense"); if (disposed || pending is not null) return;
+            var accounts = new List<FinancialAccountInfo>();
+            for (var offset = 0; ;)
+            {
+                var result = await Api.GetAsync<FinancialAccountPage>($"api/v1/tenants/{TenantId}/financial-accounts?offset={offset}&limit=100", ct);
+                if (result.Offset != offset || result.HasMore && result.Entries.Count == 0) throw new InvalidOperationException("Hesap listesi yüklenemedi.");
+                accounts.AddRange(result.Entries.Where(x => x.Kind is "Cash" or "Bank"));
+                if (!result.HasMore) break; offset += result.Entries.Count;
+            }
+            var today = await Dates.TodayAsync(); if (disposed) return;
+            input = new() { Accounts = accounts, AccountId = accounts.Any(x => x.Id == input.AccountId) ? input.AccountId : null,
+                Category = input.Category, Description = input.Description, Amount = input.Amount, Reference = input.Reference, OperationDate = input.OperationDate ?? today };
+            ready = true; review = false;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task Submit()
+    {
+        if (busy || loading || !ready || review || disposed || pending is not null) return;
+        busy = true; error = null;
+        try
+        {
+            var account = input.Accounts.First(x => x.Id == input.AccountId);
+            var candidate = new FinancePendingCommand(Guid.NewGuid(), JsonSerializer.SerializeToElement(input.ToRequest(), Json), AccountCode: $"{account.Code} · {account.Name}");
+            pending = await Store.ReserveAsync(user, TenantId, "expense", candidate);
+            if (pending.Key == candidate.Key) await Post();
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Retry()
+    {
+        if (busy || disposed || pending is null) return;
+        busy = true; error = null;
+        try { await Post(); }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Post()
+    {
+        var command = pending!;
+        try
+        {
+            var result = await Api.PostWithKeyAsync<AccountExpenseInfo>($"api/v1/tenants/{TenantId}/business-expenses", command.Payload, command.Key);
+            if (result.Id != command.Key || result.AccountId != command.Payload.Deserialize<ExpenseBody>(Json)!.AccountId) throw new ApiException(0, "Gider sonucu doğrulanamadı.");
+            await Store.ClearAsync(user, TenantId, "expense", command); pending = null;
+            if (!disposed) await Saved.InvokeAsync(result.Id);
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Message;
+            if (ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound || ex.Code == "insufficient_cash")
+            { await Store.ClearAsync(user, TenantId, "expense", command); pending = null; ready = false; review = true; }
+            else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Giderin sonucu doğrulanamadı. Yeni gider oluşturmayın; aynı kaydı kontrol edin.";
+        }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

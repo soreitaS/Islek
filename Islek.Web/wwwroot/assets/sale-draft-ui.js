@@ -3,21 +3,6 @@ export function catalogSnapshot(product) {
   if (!product) return null;
   return Object.fromEntries(['sku','name','unit','kind','unitPrice','taxRate','priceMode'].map(k => [k, String(product[k] ?? '')]));
 }
-export function captureSaleForm(form, products) {
-  const value = key => form.elements[key]?.value || '';
-  return {
-    version: 1, ...(form.dataset.repeatSource ? { repeatSource: form.dataset.repeatSource } : {}), customerId: value('customerId'), settlement: value('settlement'), operationDate: value('operationDate'), dueDate: value('dueDate'),
-    reference: value('reference'), method: value('method'), accountId: value('accountId'), splitPayment: form.elements.splitPayment.checked,
-    lines: [...form.querySelectorAll('[data-receipt-line]')].map(row => {
-      const line = Object.fromEntries(['productId','quantity','unitPrice','taxRate','priceMode','discountKind','discountValue','discountReason'].map(k => [k, row.querySelector(`[name=${k}]`).value]));
-      try { line.catalog = JSON.parse(row.dataset.draftCatalog || 'null'); } catch { line.catalog = null; }
-      if (!line.catalog) line.catalog = catalogSnapshot(products.find(p => p.id === line.productId));
-      return line;
-    }),
-    payments: [...form.querySelectorAll('[data-checkout-part]')].map(row => Object.fromEntries(
-      [['method','splitMethod'],['accountId','splitAccountId'],['amount','splitAmount']].map(([k,name]) => [k,row.querySelector(`[name=${name}]`).value])))
-  };
-}
 export function meaningful(content, title) {
   return Boolean(title || content.customerId || content.reference || content.lines.some(x => x.productId || x.unitPrice || x.discountReason || (x.quantity && x.quantity !== '1')));
 }

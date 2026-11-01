@@ -1,0 +1,64 @@
+@implements IDisposable
+@inject ApiClient Api
+@using System.Net
+<UiDialog Title="Çalışan ekle" Description="Kayıtlı bir kullanıcıyı işletmenin ekibine ekle." Busy="busy" Closed="Closed">
+    @if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p></div> }
+    @if (review)
+    {
+        <div class="modal-body"><p>Önceki isteğin sonucu doğrulanamadı. Aynı kullanıcıyı eklemeyi tekrarlamadan önce güncel üyeliği kontrol edin.</p><button class="button secondary" disabled="@busy" @onclick="Check">Güncel üyeliği kontrol et</button></div><footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+    }
+    else if (checkedMember is { IsActive: true } m)
+    {
+        <div class="modal-body"><p><strong>@m.DisplayName</strong> şu anda işletmede etkin. Rolü: @MainLayout.RoleName(m.Role). Yeni üyelik işlemi gönderilmedi.</p></div><footer class="modal-footer"><button class="button" @onclick="() => Saved.InvokeAsync()">Tamam</button></footer>
+    }
+    else
+    {
+        <EditForm Model="input" OnValidSubmit="Submit"><fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">Çalışan ekleme bilgileri</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+            @if (checkedState) { <p class="form-notice">Güncel kontrolde etkin üyelik bulunmadı. Ekleme isteğini yeniden inceleyip açıkça kaydedin.</p> }
+            <div class="field"><label for="member-code">Çalışanın kullanıcı kodu</label><InputText id="member-code" @bind-Value="input.UserCode" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" maxlength="36" autofocus /><small>Çalışanın, kendi hesabındaki Hesabım bölümünden kodunu kopyalayıp seninle paylaşabilir.</small></div>
+            <div class="modal-role-note"><UiIcon Name="shield" /><span>Çalışan ürün ve cari kartlarını görüntüleyebilir. Kart ve ekip yönetimi işletme sahibinde kalır. Pasif üye eklenirse erişimi salt okunur olarak yeniden açılır.</span></div>
+        </div><footer class="modal-footer"><button class="button secondary" type="button" @onclick="() => Closed.InvokeAsync()">Vazgeç</button><button class="button" type="submit">@(busy ? "Kaydediliyor…" : "Çalışanı ekle")</button></footer></fieldset></EditForm>
+    }
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback Saved { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly MemberAddInput input = new();
+    private MemberInfo? checkedMember;
+    private bool busy, review, disposed, checkedState;
+    private string? error;
+    private async Task Submit()
+    {
+        if (busy || disposed || review || checkedMember is { IsActive: true }) return;
+        busy = true; error = null;
+        try
+        {
+            var id = input.UserId;
+            var result = await Api.PostAsync<MemberInfo>($"api/v1/tenants/{TenantId}/memberships", new { userId = id });
+            if (result.UserId != id || !result.IsActive) throw new ApiException(0, "Üyelik sonucu doğrulanamadı.");
+            if (!disposed) await Saved.InvokeAsync();
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Status == HttpStatusCode.NotFound ? "Bu kullanıcı koduyla bir hesap bulunamadı. Kodu kontrol edin." : ex.Message;
+            if ((int)ex.Status == 0 || (int)ex.Status >= 500) { review = true; error = "Üyelik işleminin sonucu doğrulanamadı. Güncel üyeliği kontrol edin."; }
+        }
+        finally { busy = false; }
+    }
+    private async Task Check()
+    {
+        if (busy || disposed || !review) return;
+        busy = true; error = null; var ct = lifetime.Token;
+        try
+        {
+            var rows = await Api.GetAsync<List<MemberInfo>>($"api/v1/tenants/{TenantId}/memberships", ct); if (disposed) return;
+            checkedMember = rows.SingleOrDefault(x => x.UserId == input.UserId); checkedState = true; review = false;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { busy = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

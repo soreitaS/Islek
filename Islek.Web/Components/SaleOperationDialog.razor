@@ -1,0 +1,192 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject SaleOperationPendingStore Store
+@inject SalePendingStore Dates
+@using Microsoft.JSInterop
+@using System.Net
+@using System.Text.Json
+@using static Islek.Web.Components.SaleDetails
+
+<UiDialog Title="@(pending is null ? Title : Title + " · sonucu kontrol et")" Description="@(pending is null ? sale is null ? "Satış işlemi" : $"{sale.Number} · {sale.CustomerName}" : $"{pending.SaleNumber ?? sale?.Number ?? "Önceki satış"} · {pending.CustomerName ?? sale?.CustomerName}")" Busy="busy" Closed="Closed">
+    @if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p></div> }
+    @if (loading) { <div class="modal-body"><p role="status">Güncel satış bilgileri yükleniyor…</p></div> }
+    else if (pending is { } draft)
+    {
+        <div class="modal-body"><p>Önceki isteğin sonucu henüz doğrulanmadı. Aynı komutu kontrol etmek ikinci kayıt oluşturmaz. Kapatmak bekleyen kaydı silmez.</p>
+            <dl class="details-list"><div><dt>Satış</dt><dd>@(draft.SaleNumber ?? sale?.Number ?? "Önceki satış")</dd></div><div><dt>İşlem tarihi</dt><dd>@PendingDate(draft).ToString("dd.MM.yyyy")</dd></div>
+                @if (IsReturn)
+                {
+                    var command = draft.Payload.Deserialize<SaleReturnRequest>(Json)!;
+                    <div><dt>İade nedeni</dt><dd>@command.Reason</dd></div>
+                    @foreach (var line in command.Lines)
+                    {
+                        var original = sale?.Lines.FirstOrDefault(x => x.Id == line.SaleLineId);
+                        <div><dt>@(original is null ? $"İade satırı {command.Lines.IndexOf(line) + 1}" : $"{original.Sku} · {original.Name} · Satır {original.Position}")</dt><dd>@line.Quantity.ToString("#,0.####", Turkish) @original?.Unit</dd></div>
+                    }
+                }
+                else
+                {
+                    var command = draft.Payload.Deserialize<SaleMoneyRequest>(Json)!;
+                    <div><dt>Tutar</dt><dd>@Money(command.Amount)</dd></div><div><dt>Yöntem</dt><dd>@Method(command.Method)</dd></div><div><dt>Hesap</dt><dd>@(draft.AccountName ?? "Önceki kayıtta seçilmiş hesap")</dd></div><div><dt>Açıklama</dt><dd>@(command.Reference ?? "—")</dd></div>
+                }
+            </dl>
+        </div><footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Satış detayına dön</button><button class="button" disabled="@busy" @onclick="Retry">@(busy ? "Kontrol ediliyor…" : "Kaydı kontrol et / tekrar dene")</button></footer>
+    }
+    else if (!ready)
+    {
+        <div class="modal-body"><p class="muted small">@(needsReview ? "Kalan borç, iade miktarları ve hesapları güncel bilgilerle yeniden kontrol edin." : "İşlem başlamadan güncel bilgiler ve bekleyen kayıtlar kontrol edilir.")</p><button class="button secondary" disabled="@(!Allowed)" @onclick="Initialize">Güncel bilgileri yükle</button></div><footer class="modal-footer"><button class="button secondary" @onclick="() => Closed.InvokeAsync()">Satış detayına dön</button></footer>
+    }
+    else
+    {
+        <EditForm Model="input" OnValidSubmit="Submit" @key="input"><fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">@Title</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+            @if (IsReturn)
+            {
+                <p>İade alınan miktarları girin. Satışın özgün iskontolu tutarı ve KDV bilgileri kullanılır.</p>
+                @foreach (var row in input.Lines)
+                {
+                    <div class="field" @key="row.Line.Id"><label for="@($"return-{row.Line.Id}")">@row.Line.Sku · @row.Line.Name · Satır @row.Line.Position</label><SaleNumber id="@($"return-{row.Line.Id}")" @bind-Value="row.Quantity" /><small>İade edilebilir: @row.Available.ToString("#,0.####", Turkish) @row.Line.Unit · Satış fiyatı: @Money(row.Line.UnitPrice)</small>
+                        @if (row.Line.DiscountKind != "None") { <small>İskontolu satır toplamı: @Money(row.Line.TotalAmount). İade, indirimli tutardan oransal hesaplanır.</small> }
+                    </div>
+                }
+                @if (input.Lines.Count == 0) { <p>İade edilebilir miktar kalmadı.</p> }
+                <div class="field"><label for="operation-reason">İade nedeni</label><InputText id="operation-reason" @bind-Value="input.Reason" maxlength="500" /></div>
+            }
+            else
+            {
+                <p>@(IsRefund ? "Geri ödenecek tutar" : "Kalan borç"): <strong>@Money(input.Limit)</strong></p>
+                <div class="field"><label for="operation-amount">@(IsRefund ? "Geri ödeme tutarı (₺)" : "Tahsilat tutarı (₺)")</label><SaleNumber id="operation-amount" @bind-Value="input.Amount" /></div>
+                <div class="form-row"><div class="field"><label for="operation-method">@(IsRefund ? "Ödeme yöntemi" : "Tahsilat yöntemi")</label><InputSelect id="operation-method" @bind-Value="input.Method" @bind-Value:after="MethodChanged"><option value="Cash">Nakit</option><option value="Card">Kart</option><option value="Bank">Banka</option></InputSelect></div>
+                    <div class="field"><label for="operation-account">@(IsRefund ? "Ödeme hesabı" : "Tahsilat hesabı")</label><InputSelect id="operation-account" @bind-Value="input.AccountId"><option value="">Hesap seçin</option>@foreach (var account in input.EligibleAccounts) { <option value="@account.Id">@account.Code · @account.Name</option> }</InputSelect></div></div>
+                @if (!input.EligibleAccounts.Any()) { <p class="muted small">Bu yönteme uygun hesap yok. Kasa / Banka ekranından hesap ekleyip yeniden açın.</p> }
+                <div class="field"><label for="operation-reference">Açıklama / referans (isteğe bağlı)</label><InputText id="operation-reference" @bind-Value="input.Reference" maxlength="200" /></div>
+            }
+            <div class="field"><label for="operation-date">@(IsReturn ? "İade tarihi" : IsRefund ? "Geri ödeme tarihi" : "Tahsilat tarihi")</label><InputDate id="operation-date" @bind-Value="input.OperationDate" min="@MinimumDate.ToString("yyyy-MM-dd")" max="2100-12-31" /></div>
+            <p class="muted small">@(IsReturn ? "Stoklu ürünler stoğa geri eklenir, müşteri borcu azalır. Tahsil edilmiş tutarlar için geri ödenecek tutar oluşur. Para iadesi ayrıca kaydedilir." : IsRefund ? "Müşteriye yaptığınız geri ödemeyi kaydeder; stok değişmez." : "Aldığınız ödemeyi kaydeder; stok değişmez.") Banka transferi veya kart işlemi başlatılmaz. Kesinleşen kayıt değiştirilemez/silinemez.</p>
+        </div><footer class="modal-footer"><button class="button secondary" type="button" @onclick="() => Closed.InvokeAsync()">Vazgeç</button><button class="button" type="submit" disabled="@(IsReturn ? input.Lines.Count == 0 : input.Limit <= 0 || !input.EligibleAccounts.Any())">@(busy ? "Kaydediliyor…" : IsReturn ? "İadeyi kaydet" : IsRefund ? "Para iadesini kaydet" : "Tahsilatı kaydet")</button></footer></fieldset></EditForm>
+    }
+</UiDialog>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid SaleId { get; set; }
+    [Parameter, EditorRequired] public string Kind { get; set; } = "payments";
+    [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<Guid> Saved { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private DateOnly PendingDate(PendingSaleOperation value) => IsReturn ? value.Payload.Deserialize<SaleReturnRequest>(Json)!.OperationDate : value.Payload.Deserialize<SaleMoneyRequest>(Json)!.OperationDate;
+    private Guid userId;
+    private SaleInfo? sale;
+    private SaleOperationInput input = new();
+    private PendingSaleOperation? pending;
+    private bool busy, loading, ready, needsReview, disposed;
+    private string? error;
+    private bool IsReturn => Kind == "returns";
+    private bool IsRefund => Kind == "refunds";
+    private string Title => IsReturn ? "Ürün iadesi" : IsRefund ? "Para iadesi yap" : "Tahsilat al";
+    private bool Allowed => Membership.IsOwner || (Kind switch { "payments" => Membership.CanCollectPayments, "returns" => Membership.CanReturnSales, "refunds" => Membership.CanRefundSales, _ => false });
+    private DateOnly MinimumDate => input.Accounts.FirstOrDefault(x => x.Id == input.AccountId)?.OpeningDate is { } date && date > input.MinimumDate ? date : input.MinimumDate;
+    private static string Method(string? method) => method switch { "Cash" => "Nakit", "Card" => "Kart", "Bank" => "Banka", _ => "—" };
+    protected override async Task OnInitializedAsync() { userId = Session.User!.UserId; await Initialize(); }
+    private async Task Initialize()
+    {
+        if (loading || busy || disposed) return;
+        loading = true; ready = false; error = null;
+        var ct = lifetime.Token;
+        try
+        {
+            if (!Allowed || !SaleOperationPendingStore.Kinds.Contains(Kind)) { error = "Bu işlem için yetkiniz bulunmuyor."; return; }
+            pending = await Store.ReadAsync(userId, TenantId, Kind);
+            if (pending is not null)
+            {
+                sale = await Api.GetAsync<SaleInfo>($"api/v1/tenants/{TenantId}/sales/{pending.SaleId}", ct);
+                return;
+            }
+            sale = await Api.GetAsync<SaleInfo>($"api/v1/tenants/{TenantId}/sales/{SaleId}", ct);
+            var minimum = sale.OperationDate; decimal limit = 0;
+            var rows = new List<SaleReturnInput>();
+            if (IsReturn)
+            {
+                var current = await Api.GetAsync<SaleReturnsInfo>($"api/v1/tenants/{TenantId}/sales/{SaleId}/returns", ct);
+                rows = sale.Lines.Select(x => new SaleReturnInput(x, current.ReturnableLines.First(y => y.SaleLineId == x.Id).ReturnableQuantity)).Where(x => x.Available > 0).ToList();
+            }
+            else if (IsRefund)
+            {
+                var current = await Api.GetAsync<SaleRefundsInfo>($"api/v1/tenants/{TenantId}/sales/{SaleId}/refunds", ct);
+                limit = current.RefundDueAmount; minimum = current.MinimumRefundDate;
+            }
+            else limit = (await Api.GetAsync<SalePaymentsInfo>($"api/v1/tenants/{TenantId}/sales/{SaleId}/payments", ct)).RemainingAmount;
+            var accounts = new List<CollectionAccount>();
+            if (!IsReturn)
+            {
+                for (var offset = 0; ;)
+                {
+                    var page = await Api.GetAsync<CollectionAccountPage>($"api/v1/tenants/{TenantId}/sales/available-accounts?offset={offset}&limit=100", ct);
+                    if (page.Offset != offset || page.HasMore && page.Entries.Count == 0) throw new InvalidOperationException("Hesap listesi yüklenemedi. Yeniden deneyin.");
+                    accounts.AddRange(page.Entries); if (!page.HasMore) break; offset += page.Entries.Count;
+                }
+            }
+            var today = await Dates.TodayAsync();
+            if (disposed) return;
+            input = new() { IsReturn = IsReturn, Limit = limit, MinimumDate = minimum, OperationDate = today < minimum ? minimum : today,
+                Accounts = accounts, Lines = rows, Amount = limit is > 0 and <= 1000000000 ? limit : null };
+            needsReview = false; ready = true;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private void MethodChanged() => input.AccountId = null;
+    private async Task Submit()
+    {
+        if (busy || !ready || pending is not null || !Allowed || disposed || sale is null) return;
+        busy = true; error = null;
+        try
+        {
+            var key = Guid.NewGuid();
+            var account = input.Accounts.FirstOrDefault(x => x.Id == input.AccountId);
+            pending = await Store.ReserveAsync(userId, TenantId, Kind, key, sale.Id, input.ToRequest(), sale.Number, sale.CustomerName, account is null ? null : $"{account.Code} · {account.Name}");
+            if (pending.Key == key) await SendPending();
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Retry()
+    {
+        if (busy || pending is null || !Allowed || disposed) return;
+        busy = true; error = null;
+        try { await SendPending(); }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task SendPending()
+    {
+        var draft = pending!;
+        try
+        {
+            // Do not cancel financial POSTs on navigation; retain the command until its result is known.
+            var receipt = await Api.PostWithKeyAsync<JsonElement>($"api/v1/tenants/{TenantId}/sales/{draft.SaleId}/{Kind}", draft.Payload, draft.Key);
+            if (!receipt.TryGetProperty("id", out var id) || !id.TryGetGuid(out var receiptId) || receiptId != draft.Key ||
+                !receipt.TryGetProperty("saleId", out var target) || !target.TryGetGuid(out var targetId) || targetId != draft.SaleId)
+                throw new ApiException(0, "Sunucudan geçersiz işlem sonucu alındı.");
+            await Store.ClearAsync(userId, TenantId, Kind, draft);
+            pending = null; if (!disposed) await Saved.InvokeAsync(draft.SaleId);
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Message;
+            if (ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound ||
+                ex.Code is "payment_exceeds_remaining" or "return_exceeds_quantity" or "refund_exceeds_due" or "insufficient_cash")
+            {
+                await Store.ClearAsync(userId, TenantId, Kind, draft); pending = null; ready = false; needsReview = true;
+            }
+            else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "İşlemin sonucu doğrulanamadı. Yeni kayıt oluşturmayın; aynı kaydı kontrol edin.";
+        }
+    }
+    private static string StorageMessage(Exception ex) => ex is InvalidOperationException ? ex.Message : "Güvenli işlem kaydı için tarayıcı oturum depolaması gerekli. Depolamaya izin verip yeniden deneyin; bekleyen kayıt silinmedi.";
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

@@ -44,7 +44,9 @@ function capture(s) {
     const split = Boolean(f.querySelector('[name="splitPayment"]')?.checked);
     const payments = split ? [...f.querySelectorAll('[data-checkout-part]')].map(row => Object.fromEntries(
         [['method','splitMethod'],['accountId','splitAccountId'],['amount','splitAmount']].map(([key,name]) => [key,row.querySelector(`[name="${name}"]`)?.value || '']))) : [];
-    return { version: 1, ...(s.repeatSource ? { repeatSource: s.repeatSource } : {}), customerId:val('customerId'), settlement:val('settlement'), operationDate:val('operationDate'), dueDate:val('dueDate'), reference:val('reference'), method:val('method'), accountId:val('accountId'), splitPayment:split, lines, payments };
+    return { version: 1, ...(s.repeatSource ? { repeatSource: s.repeatSource } : {}),
+        ...(s.repeatCustomerUnavailable && val('customerId')===s.repeatCustomerId ? {repeatCustomerUnavailable:true} : {}),
+        customerId:val('customerId'), settlement:val('settlement'), operationDate:val('operationDate'), dueDate:val('dueDate'), reference:val('reference'), method:val('method'), accountId:val('accountId'), splitPayment:split, lines, payments };
 }
 function writeBackup(s) {
     try { sessionStorage.setItem(backupKey(s.store), JSON.stringify({ id:s.id, revision:s.revision, title:s.title, status:s.status, content:s.content, inFlight:s.inFlight })); s.backupOK=true; }
@@ -88,7 +90,8 @@ export function attach(host,user,tenant,draft,products,parties,dotnet) {
     const form=host.querySelector('form'), token=crypto.randomUUID();
     const s={ form,store:new DraftStore(user,tenant),id:draft.id,revision:draft.revision,title:draft.title,status:'Active',
         content:null,base:draft.revision ? fingerprint(draft) : null,dirty:false,done:false,conflicted:false,backupOK:true,
-        products,parties,dotnet,inFlight:null,work:null,repeatSource:draft.content?.repeatSource };
+        products,parties,dotnet,inFlight:null,work:null,repeatSource:draft.content?.repeatSource,
+        repeatCustomerUnavailable:draft.content?.repeatCustomerUnavailable,repeatCustomerId:draft.content?.customerId };
     s.changed=()=>{ if(record(s)) void persist(s).catch(()=>{}); };
     s.leaving=event=>{ record(s); if(s.dirty&&!s.backupOK){event.preventDefault();event.returnValue='';} };
     s.storage=event=>{
@@ -98,7 +101,9 @@ export function attach(host,user,tenant,draft,products,parties,dotnet) {
     };
     form.addEventListener('input',s.changed); form.addEventListener('change',s.changed);
     window.addEventListener('beforeunload',s.leaving); window.addEventListener('storage',s.storage);
-    sessions.set(token,s); return token;
+    sessions.set(token,s);
+    if(s.revision>0){s.content=capture(s);s.title=form.querySelector('[name="draftTitle"]')?.value.trim()||'';writeBackup(s);}
+    return token;
 }
 export function captureChanges(token) { const s=sessions.get(token); if(s&&!s.done){ if(record(s)) void persist(s).catch(()=>{}); } }
 export function fieldValue(token,id) { return sessions.get(token)?.form.querySelector(`[id="${id}"]`)?.value ?? ''; }
@@ -111,7 +116,11 @@ export async function flush(token) {
     if(s.revision && latest?.revision!==s.revision) throw new DraftConflict('Sepet başka sekmede değişti veya kapandı.');
     return { id:s.id,revision:s.revision,title:s.title,status:s.status,content:s.content,updatedAt:latest?.updatedAt };
 }
-export function review(token) { const s=sessions.get(token); return draftReview(capture(s),s.products,s.parties); }
+export function review(token) {
+    const s=sessions.get(token), content=capture(s), result=draftReview(content,s.products,s.parties);
+    if(content.repeatCustomerUnavailable)result.errors.push('Kaynak satışın müşterisi artık kullanılamıyor. Geçerli müşteri seçin.');
+    return result;
+}
 export async function hold(token) {
     const s=sessions.get(token); await flush(token);
     if(!meaningful(s.content,s.title)) throw new Error('Bekletmek için sepete ürün veya müşteri bilgisi girin.');
@@ -139,4 +148,30 @@ function formCleanup(s) {
 
 export async function complete(user,tenant,id) {
     const store=new DraftStore(user,tenant); await store.complete(id); clearBackup(store,id);
+}
+export async function prepareRepeat(user,tenant) {
+    if(sessionStorage.getItem(`islek.pendingSale.${user}.${tenant}`)!==null)throw new Error('Önce bekleyen satışın sonucunu kontrol edin.');
+    const store=new DraftStore(user,tenant), local=backup(store), data=store.read();
+    if(local && meaningful(local.content,local.title) && !data.completed.includes(local.id)) {
+        const saved=data.drafts.find(x=>x.id===local.id);
+        if(!saved || fingerprint(saved)!==fingerprint(local)) {
+            if(saved ? saved.revision!==local.revision && local.inFlight!==fingerprint(saved) : local.revision!==0)
+                throw new DraftConflict('Önceki sepet başka sekmede değişmiş. Sepetler listesinden kontrol edin.');
+            await store.save({id:local.id,title:local.title,status:local.status||'Active',content:local.content},saved?.revision||0);
+        }
+    }
+    if(store.list().length>=20)throw new Error('Yeni sepet için önce Sepetler listesindeki kullanılmayan bir kaydı silin.');
+}
+export async function createRepeat(user,tenant,template,canCredit) {
+    await prepareRepeat(user,tenant);
+    const store=new DraftStore(user,tenant);
+    const lines=template.lines.map(line=>{
+        const p=line.currentProduct;
+        return {productId:line.productId,quantity:String(line.quantity),unitPrice:p?String(p.unitPrice):'',taxRate:p?String(p.taxRate):'',priceMode:p?.priceMode||'TaxInclusive',
+            discountKind:'None',discountValue:'',discountReason:'',catalog:p?catalogSnapshot(p):{sku:line.originalSku,name:line.originalName,unit:line.originalUnit,kind:line.originalKind,unitPrice:'',taxRate:'',priceMode:''}};
+    });
+    const content={version:1,repeatSource:template.sourceNumber,...(!template.customerAvailable?{repeatCustomerUnavailable:true}:{}),
+        customerId:template.isGeneralCustomer?'general':template.customerId,settlement:template.isGeneralCustomer||!canCredit?'Immediate':'Credit',
+        operationDate:new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Istanbul'}).format(new Date()),dueDate:'',reference:'',method:'Cash',accountId:'',splitPayment:false,payments:[],lines};
+    return await store.save({id:crypto.randomUUID(),title:`${template.sourceNumber} tekrar`.slice(0,100),status:'Active',content},0);
 }

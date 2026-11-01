@@ -3,11 +3,11 @@
 
 @if (Session.User is null)
 {
-    <main id="main-content" class="chooser-main"><h1>Giriş gerekli</h1><p>Bu ekranı açmak için hesabınıza giriş yapın.</p><a class="button" href="/ui/login">Giriş yap</a></main>
+    <main id="main-content" class="chooser-main"><h1>Giriş gerekli</h1><p>Bu ekranı açmak için hesabınıza giriş yapın.</p><a class="button" href="/login">Giriş yap</a></main>
 }
 else if (Session.Tenant is null)
 {
-    <main id="main-content" class="chooser-main"><h1>İşletmenizi seçin</h1><p>Çalışma alanını açmak için aktif işletme üyeliği gereklidir.</p><a class="button" href="/ui/tenants">İşletmelerim</a></main>
+    <main id="main-content" class="chooser-main"><h1>İşletmenizi seçin</h1><p>Çalışma alanını açmak için aktif işletme üyeliği gereklidir.</p><a class="button" href="/tenants">İşletmelerim</a></main>
 }
 else
 {

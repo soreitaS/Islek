@@ -3,7 +3,7 @@
 @inject NavigationManager Navigation
 <PageTitle>Giriş · İşlek</PageTitle>
 <AuthFrame>
-    @if (Session.User is not null) { <a class="button full" href="/ui/tenants">İşletmelerime git<UiIcon Name="arrow" /></a> }
+    @if (Session.User is not null) { <a class="button full" href="/tenants">İşletmelerime git<UiIcon Name="arrow" /></a> }
     else
     {
         <EditForm Model="input" OnValidSubmit="Submit">
@@ -24,7 +24,7 @@
     {
         if (busy) return;
         busy = true; error = null;
-        try { await Session.LoginAsync(input); input.Password = ""; Navigation.NavigateTo("/ui/tenants"); }
+        try { await Session.LoginAsync(input); input.Password = ""; Navigation.NavigateTo("/tenants"); }
         catch (ApiException ex) { error = ex.Message; }
         finally { busy = false; }
     }

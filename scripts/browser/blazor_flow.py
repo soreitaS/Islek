@@ -16,21 +16,22 @@ def run(browser, base, artifacts):
     page.on('request', lambda request: business_requests.append(request.url) if '/products?' in request.url else None)
     password = 'PilotPassword123!'
     email = f'blazor-{uuid.uuid4().hex}@example.test'
-    page.goto(base + '/ui/products')
+    page.goto(base + '/products')
     try:
         expect(page.get_by_role('heading', name='Giriş gerekli')).to_be_visible(timeout=30000)
     except AssertionError:
         print('Blazor başlangıç hataları:', errors, page.locator('body').inner_text(), flush=True)
         raise
     assert not business_requests, 'İşletme seçilmeden ürün isteği gönderildi.'
-    assert "'wasm-unsafe-eval'" in page.request.get(base + '/ui/login').headers['content-security-policy']
-    assert 'wasm-unsafe-eval' not in page.request.get(base).headers['content-security-policy']
+    assert "'wasm-unsafe-eval'" in page.request.get(base + '/login').headers['content-security-policy']
+    assert "'wasm-unsafe-eval'" in page.request.get(base).headers['content-security-policy']
+    assert 'wasm-unsafe-eval' not in page.request.get(base+'/api/v1/auth/csrf').headers['content-security-policy']
     # The API's fallback authorization policy may challenge an anonymous unknown path.
     assert page.request.get(base + '/api/v1/not-a-route').status in (401, 404)
-    assert page.request.get(base + '/ui/missing.js').status in (401, 404)
+    assert page.request.get(base + '/missing.js').status in (401, 404)
     assert page.request.get(base + '/api/v1/tenants', headers={}).status == 401
 
-    page.goto(base + '/ui/login')
+    page.goto(base + '/login')
     expect(page.locator('.auth-story')).to_be_visible()
     page.screenshot(path=str(artifacts / 'blazor-login-desktop.png'), full_page=True, animations='disabled')
     page.set_viewport_size({'width': 390, 'height': 844})
@@ -38,7 +39,7 @@ def run(browser, base, artifacts):
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.screenshot(path=str(artifacts / 'blazor-login-phone.png'), full_page=True, animations='disabled')
     page.set_viewport_size({'width': 1440, 'height': 1000})
-    page.goto(base + '/ui/register')
+    page.goto(base + '/register')
     page.get_by_label('Adınız soyadınız', exact=True).fill('Blazor İşletme Sahibi')
     page.get_by_label('E-posta adresi', exact=True).fill(email)
     page.get_by_label('Parola', exact=True).fill(password)
@@ -50,7 +51,7 @@ def run(browser, base, artifacts):
     page.get_by_role('button', name='Giriş yap', exact=True).click()
     expect(page.get_by_role('heading', name='İşine bir yer açalım.', exact=True)).to_be_visible()
     assert page.request.get(base + '/api/v1/not-a-route').status == 404
-    assert page.request.get(base + '/ui/missing.js').status == 404
+    assert page.request.get(base + '/missing.js').status == 404
     assert not business_requests
     page.get_by_label('İşletme adı', exact=True).fill('Blazor Birinci İşletme')
     page.get_by_role('button', name='İşletme oluştur', exact=True).click()
@@ -58,6 +59,21 @@ def run(browser, base, artifacts):
     expect(page.get_by_role('heading', name='Henüz bir ürün kartın yok.', exact=True)).to_be_visible()
     tenants = page.request.get(base + '/api/v1/tenants').json()
     first = tenants[0]['tenantId']
+
+    # Old hash bookmarks may restore only a preference validated against current memberships.
+    user_id=page.request.get(base+'/api/v1/auth/me').json()['userId']
+    preference=f'islek.tenant.{user_id}'
+    page.evaluate('args=>sessionStorage.setItem(args.key,args.id)',{'key':preference,'id':first})
+    page.goto(base+'/#products')
+    expect(page).to_have_url(base+'/products')
+    expect(page.get_by_role('heading',name='Ürünler',exact=True)).to_be_visible()
+    before=len(business_requests)
+    page.evaluate('args=>sessionStorage.setItem(args.key,args.id)',{'key':preference,'id':str(uuid.uuid4())})
+    page.goto(base+'/#sales')
+    expect(page).to_have_url(base+'/tenants')
+    assert len(business_requests)==before
+    page.get_by_role('button',name=re.compile(r'İşletmeyi aç\s*:\s*Blazor Birinci İşletme')).click()
+    page.evaluate('key=>sessionStorage.removeItem(key)',preference)
 
     def post(path, body):
         token = page.request.get(base + '/api/v1/auth/csrf').json()['requestToken']
@@ -195,12 +211,48 @@ def run(browser, base, artifacts):
     from blazor_barcode import run as barcode_management
     barcode_management(page, base, first, artifacts)
 
+    from blazor_memory import run as memory_management
+    memory_management(page, base, first, artifacts)
+
+    from blazor_settlement import run as settlement_management
+    settlement_management(page, base, first, artifacts)
+
+    from blazor_sharing import run as sharing_management
+    sharing_management(page, base, first, artifacts)
+
+    from blazor_receivables import run as receivables_management
+    receivables_management(page, base, first, artifacts)
+
+    from blazor_receipts import run as receipt_management
+    receipt_management(page, base, first, artifacts)
+
+    from blazor_supplier_payments import run as supplier_payments_management
+    supplier_payments_management(page, base, first, artifacts)
+
+    from blazor_purchase_returns import run as purchase_returns_management
+    purchase_returns_management(page, base, first, artifacts)
+
+    from blazor_supplier_refunds import run as supplier_refunds_management
+    supplier_refunds_management(page, base, first, artifacts)
+
+    from blazor_accounts import run as accounts_management
+    accounts_management(page, base, first, artifacts)
+
+    from blazor_expenses import run as expenses_management
+    expenses_management(page, base, first, artifacts)
+
+    from blazor_reports import run as reports_management
+    reports_management(page, base, first, artifacts)
+
+    from blazor_members import run as members_management
+    members_management(page, base, first, artifacts)
+
     # Employee sees products, never an owner action. Revocation clears the visible catalog.
     staff_context = browser.new_context(locale='tr-TR')
     staff = staff_context.new_page()
     staff.on('pageerror', lambda error: errors.append(str(error)))
     staff_email = f'blazor-staff-{uuid.uuid4().hex}@example.test'
-    staff.goto(base + '/ui/login')
+    staff.goto(base + '/login')
     expect(staff.get_by_role('heading', name='Yeniden merhaba.', exact=True)).to_be_visible(timeout=30000)
     csrf = staff.request.get(base + '/api/v1/auth/csrf').json()['requestToken']
     registration = staff.request.post(base + '/api/v1/auth/register', data={'displayName': 'Çalışan', 'email': staff_email, 'password': password}, headers={'X-CSRF-TOKEN': csrf})
@@ -236,6 +288,21 @@ def run(browser, base, artifacts):
     assert staff.request.get(base + f'/api/v1/tenants/{first}/parties/{party_id}/opening-balances').status == 403
     assert staff.request.get(base + f'/api/v1/tenants/{first}/parties/{party_id}/collections/open-items').status == 403
     staff.get_by_role('dialog').get_by_role('button', name='Tamam', exact=True).click()
+    overview_reads=[]
+    def track_overview(request):
+        if '/reports/' in request.url or '/sales/receivables' in request.url: overview_reads.append(request.url)
+    staff.on('request',track_overview)
+    staff.get_by_role('button',name='Genel bakış',exact=True).click()
+    expect(staff.get_by_role('heading',name=re.compile('Merhaba,'))).to_be_visible()
+    expect(staff.get_by_role('region',name='Kart özeti',exact=True).get_by_text('Yükleniyor',exact=True)).to_have_count(0)
+    for label in ['Satış raporu','Dönem özeti','Vade takibi','Ürün ekle','Cari ekle','Yeni satış']:
+        expect(staff.get_by_role('button',name=label,exact=True)).to_have_count(0)
+    expect(staff.get_by_role('region',name='Vade özeti',exact=True)).to_have_count(0)
+    assert not overview_reads,overview_reads
+    assert staff.request.get(base+f'/api/v1/tenants/{first}/reports/sales').status==403
+    staff.remove_listener('request',track_overview)
+    staff.get_by_role('button',name='Ürünleri gör',exact=True).click()
+    staff.get_by_role('button',name='Cariler',exact=True).click()
     from blazor_sales import cashier as cashier_sales
     cashier_sales(page, staff, base, first, member, sale_fixture)
     token = page.request.get(base + '/api/v1/auth/csrf').json()['requestToken']
@@ -245,11 +312,16 @@ def run(browser, base, artifacts):
     expect(staff.get_by_text('İĞDIR Çınar İletişim', exact=True)).to_have_count(0)
     staff_context.close()
 
-    # Unmigrated sidebar modules keep the selected tenant in the existing UI.
+    # Overview and the final team module both stay in Blazor.
     page.get_by_role('button', name='Genel bakış', exact=True).click()
     expect(page.locator('.tenant-switch')).to_contain_text('Blazor Birinci İşletme')
     expect(page.get_by_role('heading', name=re.compile('Merhaba,'))).to_be_visible()
-    page.goto(base + '/ui/tenants')
+    expect(page).to_have_url(base+'/overview')
+    page.get_by_role('button',name='Ekip',exact=True).click()
+    expect(page.locator('.tenant-switch')).to_contain_text('Blazor Birinci İşletme')
+    expect(page.get_by_role('heading',name='Ekip',exact=True)).to_be_visible()
+    expect(page).to_have_url(base+'/members')
+    page.goto(base + '/tenants')
     page.get_by_role('button', name=re.compile(r'İşletmeyi aç\s*:\s*Blazor Birinci İşletme')).click()
     expect(page.get_by_text('Blazor Stoklu Ürün', exact=True)).to_be_visible()
 

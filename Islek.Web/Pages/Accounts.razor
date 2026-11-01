@@ -1,0 +1,11 @@
+@page "/accounts"
+@inject WorkspaceSession Session
+<PageTitle>Kasa ve banka · İşlek</PageTitle>
+<WorkspaceGate>
+    @if (Session.Tenant is { } membership)
+    {
+        @if (membership.IsOwner) { <AccountCatalog @key="membership.TenantId" Membership="membership" SelectedAccount="Id" /> }
+        else { <p class="read-only-note">Kasa ve banka yönetimine erişmek için işletme sahibi yetkisi gerekir.</p> }
+    }
+</WorkspaceGate>
+@code { [SupplyParameterFromQuery] public Guid? Id { get; set; } }

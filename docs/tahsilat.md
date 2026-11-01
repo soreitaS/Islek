@@ -1,5 +1,7 @@
 # Satışa bağlı tahsilat ve kısmi ödeme
 
+Blazor’da da `http://localhost:5289/sales` → **Detay → Tahsilat al** yolundan kullanılabilir. Yönteme uygun hesap seçimi, tahsilat geçmişi ve kayıp yanıt sonrası **Kaydı kontrol et / tekrar dene** aynı API ve işlem anahtarını kullanır. İlgili izni olan kasiyer yalnız kendi satışlarında işlem yapar. Bu taşıma yeni migration gerektirmez.
+
 İşletme sahibi satış detayından nakit, kart veya banka yöntemiyle alınmış ödemeyi kaydeder. Bu kayıt banka transferi veya kart çekimi başlatmaz. Satışın toplamı sabit kalır; tahsil edilen tutar ve kalan borç hareketlerden türetilir. Stok değişmez.
 
 ## Arayüz

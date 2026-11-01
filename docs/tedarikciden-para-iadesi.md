@@ -1,6 +1,6 @@
 # Tedarikçiden para iadesi alma
 
-İşletme sahibi **Mal girişleri → Detay → Para iadesi al** yolunu kullanır. **Gelen tutar**, **İade yöntemi** (nakit/banka), **Hesap**, **Paranın geldiği tarih** ve isteğe bağlı referans girilir. **Gelen iadeyi kaydet** düğmesi gerçekleşmiş para girişini kaydeder; banka transferi başlatmaz.
+Blazor’da `http://localhost:5289/receipts` → **Mal girişleri → Detay → Tedarikçiden para iadesi** kullanılabilir; mevcut arayüzde düğme **Para iadesi al** adındadır. Yeni migration gerekmez. İşletme sahibi bu yolu kullanır. **Gelen tutar**, **İade yöntemi** (nakit/banka), **Hesap**, **Paranın geldiği tarih** ve isteğe bağlı referans girilir. **Gelen iadeyi kaydet** düğmesi gerçekleşmiş para girişini kaydeder; banka transferi başlatmaz.
 
 Örnek: 1.200 TL’lik mal girişi tamamen ödendi; 240 TL ürün iadesi yapıldı. Tedarikçiden 100 TL nakit gelince kasa 100 TL artar ve geri alınacak tutar 140 TL olur. Kalan 140 TL banka hesabına geldiğinde kayıt kapatılır. Ödenmemiş alımda veya ürün iadesi yokken para iadesi kaydedilemez.
 
@@ -25,7 +25,7 @@ Belge, hesap hareketi, cari hareket ve outbox tek transaction içinde kaydedilir
 
 ## Bağlantı kesilirse
 
-Sonuç belirsizse alanlar kilitlenir; önceki anahtar ve içerik saklanır. Sayfa yenilense bile **Mal girişleri → Tedarikçiden para iadesi sonucunu kontrol et** ile aynı istek tekrar gönderilebilir. İkinci kayıt veya ikinci para girişi oluşmaz. Önceki kayıt, güncel alacak kontrolünden önce aranır; alacak kapanmış olsa da başarılı kayıt yeniden doğrulanır. Aynı anahtar farklı içerikle gönderilirse çakışma döner.
+Sonuç belirsizse alanlar kilitlenir; önceki anahtar ve içerik saklanır. Sayfa yenilense bile Blazor’da **Mal girişleri → Para iadesi için mal girişini aç → Tedarikçiden para iadesi sonucunu kontrol et** ile aynı istek tekrar gönderilebilir. İkinci kayıt veya ikinci para girişi oluşmaz. Önceki kayıt, güncel alacak kontrolünden önce aranır; alacak kapanmış olsa da başarılı kayıt yeniden doğrulanır. Aynı anahtar farklı içerikle gönderilirse çakışma döner.
 
 ## API
 

@@ -45,7 +45,7 @@ Bu adım migration veya ek paket gerektirmez. API’yi yeniden başlatıp sayfay
 
 Birim/API/PostgreSQL testleri UTF-8 BOM, tırnaklama, formül benzeri metinler, sayısal kodlar, dört ondalıklı fiyatlar, müşteri/tedarikçi rolleri, geri ayrıştırma, 601 kaydın tamamı, boş işletme, yetkiler ve işletme izolasyonunu kapsar. Chrome testi gerçek indirme, arama/filtreye rağmen tüm kayıtlar, telefonda taşma olmaması, başarısız indirmeden sonra tekrar ve indirilen dosyanın başka işletmeye geri aktarılmasını doğrular.
 
-CSV tarayıcı kontrolü: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --imports-only`. İndirilen örnekler ve telefon görüntüsü `.local/ui-artifacts/csv-disari-*` ile `csv-disa-aktarma-telefon.png` altındadır. Excel uygulamasının kendi iç davranışı otomatik testte çalıştırılmaz.
+CSV tarayıcı kontrolü: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`. İndirilen örnekler ve telefon görüntüsü `.local/ui-artifacts/csv-disari-*` ile `csv-disa-aktarma-telefon.png` altındadır. Excel uygulamasının kendi iç davranışı otomatik testte çalıştırılmaz.
 
 Cari dosyası kayıtlı telefon ve e-posta bilgilerini de içerir; boş iletişim alanları boş hücre olarak yazılır. Telefonun + işareti metin/formül korumasıyla korunur ve içe aktarmada geri alınır.
 

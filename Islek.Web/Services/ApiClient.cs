@@ -18,6 +18,13 @@ public sealed class ApiClient(HttpClient http)
     public Task<T> PostAsync<T>(string path, object body, CancellationToken ct = default) => SendAsync<T>(HttpMethod.Post, path, body, ct);
     public Task<T> PutAsync<T>(string path, object body, CancellationToken ct = default) => SendAsync<T>(HttpMethod.Put, path, body, ct);
     public Task<T> PostWithKeyAsync<T>(string path, object body, Guid key) => SendAsync<T>(HttpMethod.Post, path, body, default, key);
+    public async Task DeleteAsync(string path) => _ = await SendAsync<JsonElement>(HttpMethod.Delete, path, null, default);
+    public async Task<byte[]> DownloadFileAsync(string path, string mime, CancellationToken ct = default)
+    {
+        using var response = await SendResponseAsync(HttpMethod.Get, path, null, ct, accept: mime);
+        if (response.Content.Headers.ContentType?.MediaType != mime) throw new ApiException(0, "Geçerli dosya alınamadı. Yeniden deneyin.");
+        return await response.Content.ReadAsByteArrayAsync(ct);
+    }
 
     public async Task<byte[]> DownloadCsvAsync(string path, CancellationToken ct = default)
     {

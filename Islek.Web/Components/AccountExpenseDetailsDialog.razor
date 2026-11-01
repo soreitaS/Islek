@@ -1,0 +1,35 @@
+@implements IDisposable
+@inject ApiClient Api
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Components.SaleDueDateDialog
+<UiDialog Title="@(data?.Number ?? "Gider detayı")" Description="Kesinleşmiş işletme gideri · TRY" Closed="Closed">
+    <div class="modal-body">
+        @if (loading) { <p role="status">Gider yükleniyor…</p> }
+        else if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="Load">Yeniden dene</button> }
+        else if (data is { } item)
+        {
+            <dl class="details-list"><div><dt>Kategori</dt><dd>@ExpenseText.Category(item.Category)</dd></div><div><dt>Tutar</dt><dd>@Money(item.Amount)</dd></div><div><dt>Ödenen hesap</dt><dd>@item.AccountCode · @item.AccountName</dd></div><div><dt>İşlem tarihi</dt><dd>@item.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Açıklama</dt><dd>@item.Description</dd></div><div><dt>Belge / referans</dt><dd>@(item.Reference ?? "—")</dd></div><div><dt>Kaydeden</dt><dd>@item.CreatedByName</dd></div><div><dt>Kayıt zamanı</dt><dd>@Timestamp(item.RecordedAt) · Türkiye saati</dd></div></dl>
+            <p class="muted small">Kesinleşen gider değiştirilemez/silinemez.</p>
+        }
+    </div><footer class="modal-footer"><button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid ExpenseId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private AccountExpenseInfo? data;
+    private bool loading, disposed;
+    private string? error;
+    protected override Task OnInitializedAsync() => Load();
+    private async Task Load()
+    {
+        if (loading || disposed) return;
+        loading = true; error = null;
+        try { var result = await Api.GetAsync<AccountExpenseInfo>($"api/v1/tenants/{TenantId}/business-expenses/{ExpenseId}", lifetime.Token); if (!disposed) data = result; }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

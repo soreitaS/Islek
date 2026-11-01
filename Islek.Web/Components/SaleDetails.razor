@@ -1,6 +1,34 @@
 @implements IDisposable
 @inject ApiClient Api
+@inject WorkspaceSession Session
+@inject SalePendingStore Store
+@inject SaleOperationPendingStore Operations
+@inject SaleCommunicationPendingStore Communications
+@inject Microsoft.JSInterop.IJSRuntime JS
+@using Microsoft.JSInterop
 
+@if (sharing == "due-date")
+{
+    <SaleDueDateDialog TenantId="TenantId" SaleId="SaleId" Closed="BackFromSharing" Saved="CommunicationSaved" />
+}
+else if (sharing == "shares")
+{
+    <SaleSharesDialog TenantId="TenantId" SaleId="SaleId" Closed="BackFromSharing" />
+}
+else if (sharing == "reminder")
+{
+    <SaleReminderDialog TenantId="TenantId" SaleId="SaleId" Closed="BackFromSharing" />
+}
+else if (sharing == "file")
+{
+    <SaleFileShareDialog TenantId="TenantId" SaleId="SaleId" Closed="BackFromSharing" />
+}
+else if (operation is not null)
+{
+    <SaleOperationDialog TenantId="TenantId" SaleId="SaleId" Kind="@operation" Membership="Membership" Closed="BackFromOperation" Saved="OperationSaved" />
+}
+else
+{
 <UiDialog Title="@(sale?.Number ?? "Satış detayı")" Description="Satış bilgileri" Class="receipt-modal" Closed="Closed">
     <div class="modal-body">
         @if (loading) { <p role="status">Satış yükleniyor…</p> }
@@ -14,29 +42,118 @@
                     <tr><td><strong>@line.Sku · @line.Name</strong>@if (line.DiscountReason is not null) { <small class="receipt-supplier">@line.DiscountReason</small> }</td><td>@line.Quantity.ToString("#,0.####", Turkish) @line.Unit</td><td>@Money(line.UnitPrice) <small>@(line.PriceMode == "TaxInclusive" ? "KDV dahil" : "KDV hariç")</small></td><td>%@line.TaxRate.ToString("0.##", Turkish)</td><td>@Money(line.DiscountAmount)</td><td class="price-cell">@Money(line.TotalAmount)</td></tr>
                 }
             </tbody></table></div>
-            <dl class="details-list"><div><dt>KDV hariç</dt><dd>@Money(item.NetAmount)</dd></div><div><dt>KDV</dt><dd>@Money(item.TaxAmount)</dd></div><div><dt>KDV dahil toplam</dt><dd>@Money(item.TotalAmount)</dd></div><div><dt>İadeler sonrası tutar</dt><dd>@Money(item.AdjustedTotalAmount)</dd></div><div><dt>Net tahsilat</dt><dd>@Money(item.NetPaidAmount)</dd></div><div><dt>Kalan borç</dt><dd>@Money(item.RemainingAmount)</dd></div><div><dt>Geri ödenecek</dt><dd>@Money(item.RefundDueAmount)</dd></div><div><dt>Vade</dt><dd>@(item.DueDate?.ToString("dd.MM.yyyy") ?? "Belirtilmedi")</dd></div></dl>
-            <p class="muted small">Kesinleşmiş satış değiştirilemez/silinemez. Tahsilat, iade, vade düzenleme ve paylaşım işlemleri mevcut Satışlar arayüzünde kullanılabilir.</p>
+            <dl class="details-list"><div><dt>KDV hariç</dt><dd>@Money(item.NetAmount)</dd></div><div><dt>KDV</dt><dd>@Money(item.TaxAmount)</dd></div><div><dt>KDV dahil toplam</dt><dd>@Money(item.TotalAmount)</dd></div><div><dt>İade toplamı</dt><dd>@Money(item.ReturnedAmount)</dd></div><div><dt>İadeler sonrası tutar</dt><dd>@Money(item.AdjustedTotalAmount)</dd></div><div><dt>Tahsil edilen</dt><dd>@Money(item.PaidAmount)</dd></div><div><dt>Geri ödenen</dt><dd>@Money(item.RefundedAmount)</dd></div><div><dt>Net tahsilat</dt><dd>@Money(item.NetPaidAmount)</dd></div><div><dt>Kalan borç</dt><dd>@Money(item.RemainingAmount)</dd></div><div><dt>Geri ödenecek</dt><dd>@Money(item.RefundDueAmount)</dd></div><div><dt>Vade</dt><dd>@(item.DueDate?.ToString("dd.MM.yyyy") ?? "Belirtilmedi")</dd></div></dl>
+            @if (payments is not null && returns is not null && refunds is not null)
+            {
+                <SaleSettlementHistory Payments="payments" Returns="returns" Refunds="refunds" />
+            }
+            <p class="muted small">Kesinleşmiş satış değiştirilemez/silinemez. Vade değişiklikleri gerekçesiyle saklanır; paylaşım bağlantıları oluşturuldukları anın özetini gösterir.</p>
         }
-    </div><footer class="modal-footer">@if (sale is not null) { <a class="button secondary" href="@($"/api/v1/tenants/{TenantId}/sales/{SaleId}/summary/print")" target="_blank" rel="noopener noreferrer">Yazdır / PDF olarak kaydet</a> }<button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
+    </div><footer class="modal-footer">
+        @if (sale is not null)
+        {
+            @foreach (var kind in SaleOperationPendingStore.Kinds)
+            {
+                @if (Allowed(kind) && (pendingKinds.Contains(kind) || HistoryReady && HasBalance(kind)))
+                {
+                    <button class="button secondary" disabled="@(loading || repeating)" @onclick="() => operation = kind">@OperationLabel(kind, pendingKinds.Contains(kind))</button>
+                }
+            }
+            <button class="button secondary" disabled="@(!CanRepeat || repeating || loading)" @onclick="Repeat">@(repeating ? "Sepet hazırlanıyor…" : "Bu satıştan yeni sepet")</button><a class="button secondary" href="@($"/api/v1/tenants/{TenantId}/sales/{SaleId}/summary/print")" target="_blank" rel="noopener noreferrer">Yazdır / PDF olarak kaydet</a>
+            <button class="button secondary" disabled="@(loading || repeating)" @onclick='() => sharing = "file"'>Görsel / PDF paylaş</button>
+            @if (Membership.IsOwner)
+            {
+                @if (!sale.PaidAtCheckout || pendingCommunications.Contains("due-date")) { <button class="button secondary" disabled="@(loading || repeating)" @onclick='() => sharing = "due-date"'>@(pendingCommunications.Contains("due-date") ? CommunicationLabel("due-date") : "Vade düzenle")</button> }
+                <button class="button secondary" disabled="@(loading || repeating)" @onclick='() => sharing = "shares"'>@(pendingCommunications.Contains("shares") ? CommunicationLabel("shares") : "Paylaşım bağlantıları")</button>
+                @if (sale.RemainingAmount > 0 || pendingCommunications.Contains("reminder")) { <button class="button secondary" disabled="@(loading || repeating)" @onclick='() => sharing = "reminder"'>@(pendingCommunications.Contains("reminder") ? CommunicationLabel("reminder") : "Hatırlatma hazırla")</button> }
+            }
+        }
+        <button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button>
+    </footer>
 </UiDialog>
+}
 @code {
     [Parameter] public Guid TenantId { get; set; }
     [Parameter] public Guid SaleId { get; set; }
     [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public bool CanRepeat { get; set; }
+    [Parameter] public bool CanCredit { get; set; }
+    [Parameter] public EventCallback<Guid> Repeated { get; set; }
+    [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
+    [Parameter] public EventCallback<Guid> Changed { get; set; }
     private readonly CancellationTokenSource lifetime = new();
     private SaleInfo? sale;
-    private bool loading;
+    private SalePaymentsInfo? payments;
+    private SaleReturnsInfo? returns;
+    private SaleRefundsInfo? refunds;
+    private readonly HashSet<string> pendingKinds = [];
+    private readonly HashSet<string> pendingCommunications = [];
+    private string? sharing;
+    private string? operation;
+    private bool loading, repeating, disposed;
     private string? error;
     private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
     public static string Money(decimal value) => (value < 0 ? "-₺" : "₺") + value.ToString("#,0.00##", Turkish).TrimStart('-');
     protected override Task OnInitializedAsync() => Load();
+    private bool HistoryReady => payments is not null && returns is not null && refunds is not null && error is null;
+    private bool Allowed(string kind) => Membership.IsOwner || (kind switch { "payments" => Membership.CanCollectPayments, "returns" => Membership.CanReturnSales, "refunds" => Membership.CanRefundSales, _ => false });
+    private bool HasBalance(string kind) => kind switch { "payments" => payments!.RemainingAmount > 0, "returns" => returns!.ReturnableLines.Any(x => x.ReturnableQuantity > 0), "refunds" => refunds!.RefundDueAmount > 0, _ => false };
+    public static string OperationLabel(string kind, bool pending) => (kind, pending) switch
+    {
+        ("payments", true) => "Tahsilat sonucunu kontrol et", ("returns", true) => "İade sonucunu kontrol et", ("refunds", true) => "Para iadesi sonucunu kontrol et",
+        ("payments", false) => "Tahsilat al", ("returns", false) => "Ürün iadesi", _ => "Para iadesi yap"
+    };
+    private async Task BackFromOperation() { operation = null; await Load(); }
+    private async Task BackFromSharing() { sharing = null; await Load(); }
+    private async Task CommunicationSaved(Guid id) { sharing = null; if (id == SaleId) await Load(); if (!disposed) await Changed.InvokeAsync(id); }
+    public static string CommunicationLabel(string kind) => kind switch { "due-date" => "Vade sonucunu kontrol et", "shares" => "Paylaşım sonucunu kontrol et", _ => "Hatırlatma sonucunu kontrol et" };
+    private async Task OperationSaved(Guid id) { operation = null; if (id == SaleId) await Load(); if (!disposed) await Changed.InvokeAsync(id); }
     private async Task Load()
     {
-        loading = true; error = null; sale = null;
-        try { sale = await Api.GetAsync<SaleInfo>($"api/v1/tenants/{TenantId}/sales/{SaleId}", lifetime.Token); }
+        if (loading || disposed || Session.User is not { } user) return;
+        loading = true; error = null; sale = null; payments = null; returns = null; refunds = null; pendingKinds.Clear(); pendingCommunications.Clear();
+        var ct = lifetime.Token;
+        try
+        {
+            sale = await Api.GetAsync<SaleInfo>($"api/v1/tenants/{TenantId}/sales/{SaleId}", ct);
+            var root = $"api/v1/tenants/{TenantId}/sales/{SaleId}";
+            var p = Api.GetAsync<SalePaymentsInfo>($"{root}/payments", ct);
+            var r = Api.GetAsync<SaleReturnsInfo>($"{root}/returns", ct);
+            var f = Api.GetAsync<SaleRefundsInfo>($"{root}/refunds", ct);
+            await Task.WhenAll(p, r, f);
+            payments = await p; returns = await r; refunds = await f;
+            foreach (var kind in SaleOperationPendingStore.Kinds)
+                if (await Operations.ReadAsync(user.UserId, TenantId, kind) is not null) pendingKinds.Add(kind);
+            if (Membership.IsOwner)
+                foreach (var kind in SaleCommunicationPendingStore.Kinds)
+                    if (await Communications.ReadAsync(user.UserId, TenantId, kind) is not null) pendingCommunications.Add(kind);
+        }
         catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = ex is InvalidOperationException ? ex.Message : "Bekleyen işlemler kontrol edilemedi. Tarayıcı oturum depolamasını kontrol edin."; }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         finally { loading = false; }
     }
-    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
+    private async Task Repeat()
+    {
+        if (repeating || !CanRepeat || sale is null || disposed || Session.User is null) return;
+        var user = Session.User.UserId; var ct = lifetime.Token;
+        repeating = true; error = null;
+        try
+        {
+            if (await Store.ReadAsync(user, TenantId) is not null) { error = "Önce bekleyen satışın sonucunu kontrol edin."; return; }
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/sale-drafts.js");
+            await module.InvokeVoidAsync("prepareRepeat", user, TenantId);
+            if (disposed) return;
+            var template = await Api.GetAsync<RepeatSaleTemplate>($"api/v1/tenants/{TenantId}/sales/{SaleId}/repeat-template", ct);
+            if (disposed || template.SourceSaleId != SaleId) return;
+            var draft = await module.InvokeAsync<SaleDraftDocument>("createRepeat", user, TenantId, template, CanCredit);
+            if (!disposed) await Repeated.InvokeAsync(draft.Id);
+        }
+        catch (ApiException ex) { if (!disposed) error = ex.Message; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (JSException ex) { if (!disposed) error = ex.Message.Split('\n')[0]; }
+        catch (InvalidOperationException ex) { if (!disposed) error = ex.Message; }
+        finally { repeating = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
 }

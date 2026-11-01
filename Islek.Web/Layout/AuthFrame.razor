@@ -12,7 +12,7 @@
         <div class="mobile-brand"><Brand /></div><p class="eyebrow">İŞİNİN YANINDA.</p>
         <h2 id="auth-title">@if (Register) { <span>İşin için yeni<br />bir başlangıç.</span> } else { <span>Yeniden merhaba.</span> }</h2>
         <p class="auth-description">@(Register ? "Hesabını oluştur, işletmeni birkaç adımda hazırlayalım." : "Hesabına giriş yap, işine kaldığın yerden devam et.")</p>
-        <nav class="auth-tabs" aria-label="Hesap işlemi"><a class="@(!Register ? "active" : "")" href="/ui/login">Giriş yap</a><a class="@(Register ? "active" : "")" href="/ui/register">Hesap oluştur</a></nav>
+        <nav class="auth-tabs" aria-label="Hesap işlemi"><a class="@(!Register ? "active" : "")" href="/login">Giriş yap</a><a class="@(Register ? "active" : "")" href="/register">Hesap oluştur</a></nav>
         @ChildContent
         <p class="auth-foot">Daha düzenli bir iş günü burada başlar.</p>
     </section></main>

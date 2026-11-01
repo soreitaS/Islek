@@ -1,0 +1,10 @@
+@page "/members"
+@inject WorkspaceSession Session
+<PageTitle>Ekip · İşlek</PageTitle>
+<WorkspaceGate>
+    @if (Session.Tenant is { } membership)
+    {
+        @if (membership.IsOwner) { <MemberCatalog @key="membership.TenantId" Membership="membership" /> }
+        else { <p class="read-only-note">Ekip yönetimine erişmek için işletme sahibi yetkisi gerekir.</p> }
+    }
+</WorkspaceGate>

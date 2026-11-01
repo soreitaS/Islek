@@ -39,7 +39,7 @@ def run(page, base, tenant, artifacts):
         dialog.get_by_label('Tedarikçi', exact=True).set_checked(supplier)
 
     page.get_by_role('button', name='Cariler', exact=True).click()
-    expect(page).to_have_url(base + '/ui/parties')
+    expect(page).to_have_url(base + '/parties')
     expect(page.get_by_role('heading', name='Cariler', exact=True)).to_be_visible()
     initial = len(all_parties())
     create_ui('P-PRIMARY', NAME, False, False)

@@ -65,6 +65,6 @@ Tahsilat tutarı istemciden alınmaz; sunucu satırların KDV dahil, kuruşa yuv
 
 `python3 scripts/dev-db.py test --filter CheckoutTests` gerçek PostgreSQL’de atomik kayıt, nakit/kart/banka, sunucu toplamı, hesap türü/tarihi ve işletme izolasyonu, eşzamanlı satış, mükerrer istek, outbox/hesap hatasında rollback, iade/para iadesi, rol/CSRF ve CSV kurallarını doğrular.
 
-`.local/browser-venv/bin/python scripts/browser/smoke-ui.py --checkout-only` masaüstü/telefon, hesap yokluğu, stok yetersizliği, kayıp yanıt ve yenileme sonrası tekrar, kayıtlı müşteriyle peşin/veresiye ve hesap seçimini geçici test sunucusunda doğrular.
+`.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only` masaüstü/telefon, hesap yokluğu, stok yetersizliği, kayıp yanıt ve yenileme sonrası tekrar, kayıtlı müşteriyle peşin/veresiye ve hesap seçimini geçici test sunucusunda doğrular.
 
 [Sepet taslağı ve bekletme](sepet-taslagi.md): kaydedilmemiş sepet bu tarayıcıda saklanır, geri açılırken güncel fiyat/stok kontrol edilir ve onaydan sonra mevcut satış akışıyla kaydedilir.

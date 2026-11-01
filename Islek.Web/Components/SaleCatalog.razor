@@ -2,15 +2,24 @@
 @inject ApiClient Api
 @inject WorkspaceSession Session
 @inject SalePendingStore Store
-@inject Microsoft.JSInterop.IJSRuntime JS
+@inject SaleOperationPendingStore Operations
+@inject SaleCommunicationPendingStore Communications
 @using Microsoft.JSInterop
 @using static Islek.Web.Components.SaleDetails
 
-<div class="page-heading"><div><h1>Satışlar</h1><p>Müşterine ürün sat, stok ve cari borcunu birlikte takip et.</p></div><div class="heading-actions"><button class="button secondary" disabled="@loading" @onclick="Load"><UiIcon Name="refresh" />Yenile</button><button class="button secondary" @onclick="() => showDrafts = true">Sepetler</button><button class="button secondary" @onclick="Legacy">Diğer satış işlemleri</button><button class="button" disabled="@(!CanCreate)" @onclick="() => OpenForm(null, false)"><UiIcon Name="plus" />Yeni satış</button></div></div>
+<div class="page-heading"><div><h1>Satışlar</h1><p>Müşterine ürün sat, stok ve cari borcunu birlikte takip et.</p></div><div class="heading-actions"><button class="button secondary" disabled="@loading" @onclick="Load"><UiIcon Name="refresh" />Yenile</button>@if (Membership.IsOwner) { <button class="button secondary" @onclick="() => showReport = true"><UiIcon Name="receipt" />Satış raporu</button><button class="button secondary" @onclick="() => showReceivables = true"><UiIcon Name="receipt" />Vade takibi</button> }<button class="button secondary" @onclick="() => showDrafts = true">Sepetler</button><button class="button" disabled="@(!CanCreate)" @onclick="() => OpenForm(null, false)"><UiIcon Name="plus" />Yeni satış</button></div></div>
 <div class="read-only-note"><UiIcon Name="receipt" /><span>@(Membership.IsOwner ? "Satış, stok ve müşteri borcu birlikte kaydedilir." : "Yalnız kendi satışlarını ve izin verilen işlemleri görebilirsin.") Stoklu ürünlerde yetersiz stokla satış yapılamaz; hizmetler stoktan düşmez.</span></div>
 @if (error is not null) { <p class="form-error" role="alert">@error</p> }
 @if (pendingError is not null) { <p class="form-error" role="alert">@pendingError</p> }
 @if (pending is not null) { <p class="form-notice">Sonucu kontrol bekleyen satış var. <button class="text-button" @onclick="() => OpenForm(null, false)">Satış sonucunu kontrol et</button></p> }
+@foreach (var entry in pendingOperations)
+{
+    <p class="form-notice">@OperationLabel(entry.Key, true): @(entry.Value.SaleNumber ?? entry.Value.SaleId.ToString()) <button class="text-button" @onclick="() => selected = entry.Value.SaleId">Satış detayını aç</button></p>
+}
+@foreach (var entry in pendingCommunications)
+{
+    <p class="form-notice">@CommunicationLabel(entry.Key): @(entry.Value.SaleNumber ?? "Önceki satış") <button class="text-button" @onclick="() => selected = entry.Value.SaleId">Satış detayını aç</button></p>
+}
 <div class="list-toolbar"><div class="search-box"><UiIcon Name="search" /><label class="sr-only" for="sale-search">Satışlar içinde ara</label><input id="sale-search" type="search" placeholder="Satış numarası veya müşteri ara…" @bind="search" @bind:event="oninput" /></div></div>
 @if (loading) { <p role="status">Satışlar yükleniyor…</p> }
 else if (!Filtered.Any()) { <div class="empty-state"><h3>Satış bulunamadı.</h3><p>Müşteri ve ürünlerini seçerek ilk satışını kaydedebilirsin.</p></div> }
@@ -25,9 +34,11 @@ else
     </tbody></table></div>
 }
 @if (create) { <SaleCreateDialog @key="formKey" TenantId="Membership.TenantId" Membership="Membership" DraftId="draftId" Fresh="fresh" DraftsRequested="ShowDrafts" Held="() => OpenForm(null, true)" Closed="() => create = false" Saved="Saved" /> }
-@if (selected is { } id) { <SaleDetails @key="id" TenantId="Membership.TenantId" SaleId="id" Closed="() => selected = null" /> }
+@if (selected is { } id) { <SaleDetails @key="id" TenantId="Membership.TenantId" SaleId="id" Membership="Membership" Changed="OperationSaved" CanRepeat="CanCreate" CanCredit="@(Membership.IsOwner || Membership.CanSellOnCredit)" Repeated="draft => OpenForm(draft, false)" Closed="() => selected = null" /> }
 
 @if (showDrafts) { <SaleDraftList TenantId="Membership.TenantId" Closed="() => showDrafts = false" Opened="id => OpenForm(id, false)" New="() => OpenForm(null, true)" /> }
+@if (showReport && Membership.IsOwner) { <SalesReportDialog TenantId="Membership.TenantId" Closed="() => showReport = false" /> }
+@if (showReceivables && Membership.IsOwner) { <SaleReceivablesDialog Membership="Membership" Closed="() => showReceivables = false" Changed="Load" Repeated="RepeatFromReceivables" /> }
 
 @code {
     [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
@@ -35,7 +46,10 @@ else
     private readonly CancellationTokenSource lifetime = new();
     private List<SaleInfo> sales = [];
     private PendingSale? pending;
+    private readonly Dictionary<string, PendingSaleOperation> pendingOperations = [];
+    private readonly Dictionary<string, PendingSaleCommunication> pendingCommunications = [];
     private bool loading, create, disposed, showDrafts, fresh;
+    private bool showReceivables, showReport;
     private Guid formKey = Guid.NewGuid();
     private Guid? draftId;
     private Guid? selected, lastQuery;
@@ -44,7 +58,7 @@ else
     private bool CanCreate => Membership.IsOwner || Membership.CanCollectPayments || Membership.CanSellOnCredit;
     private IEnumerable<SaleInfo> Filtered => sales.Where(x => Fold($"{x.Number} {x.CustomerName} {x.Reference}").Contains(Fold(search.Trim()), StringComparison.Ordinal));
     private static string Fold(string value) => string.Concat(value.ToLower(CultureInfo.GetCultureInfo("tr-TR")).Normalize(System.Text.NormalizationForm.FormD).Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)).Replace('ı', 'i');
-    protected override async Task OnInitializedAsync() { Store.Changed += PendingChanged; await Load(); }
+    protected override async Task OnInitializedAsync() { Store.Changed += PendingChanged; Operations.Changed += PendingChanged; Communications.Changed += PendingChanged; await Load(); }
     protected override void OnParametersSet() { if (SelectedSale != lastQuery) { selected = SelectedSale; lastQuery = SelectedSale; } }
     private async Task Load()
     {
@@ -58,14 +72,25 @@ else
     }
     private void OpenForm(Guid? id, bool blank) { showDrafts = false; selected = null; draftId = id; fresh = blank; formKey = Guid.NewGuid(); create = true; }
     private void ShowDrafts() { create = false; showDrafts = true; }
+    private void RepeatFromReceivables(Guid id) { showReceivables = false; OpenForm(id, false); }
     private async Task Saved(SaleInfo sale) { if (disposed) return; create = false; search = ""; await Load(); if (!disposed) selected = sale.Id; }
-    private async Task Legacy() { await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/ui/js/ui.js"); await module.InvokeVoidAsync("openLegacy", "sales", Session.User!.UserId, Membership.TenantId); }
+    private async Task OperationSaved(Guid id) { if (disposed) return; await Load(); if (!disposed) selected = id; }
     private void PendingChanged() { if (!disposed) _ = InvokeAsync(async () => { await RefreshPending(); if (!disposed) StateHasChanged(); }); }
     private async Task RefreshPending()
     {
-        if (Session.User is null) return;
-        try { pending = await Store.ReadAsync(Session.User.UserId, Membership.TenantId); pendingError = null; }
+        if (Session.User is not { } user) return;
+        try
+        {
+            pending = await Store.ReadAsync(user.UserId, Membership.TenantId); pendingOperations.Clear();
+            foreach (var kind in SaleOperationPendingStore.Kinds)
+                if (await Operations.ReadAsync(user.UserId, Membership.TenantId, kind) is { } value) pendingOperations[kind] = value;
+            pendingCommunications.Clear();
+            if (Membership.IsOwner)
+                foreach (var kind in SaleCommunicationPendingStore.Kinds)
+                    if (await Communications.ReadAsync(user.UserId, Membership.TenantId, kind) is { } value) pendingCommunications[kind] = value;
+            pendingError = null;
+        }
         catch (Exception ex) when (ex is JSException or InvalidOperationException) { pendingError = "Bekleyen satış kontrol edilemedi. Tarayıcı oturum depolamasını kontrol edin."; }
     }
-    public void Dispose() { disposed = true; Store.Changed -= PendingChanged; lifetime.Cancel(); lifetime.Dispose(); }
+    public void Dispose() { disposed = true; Store.Changed -= PendingChanged; Operations.Changed -= PendingChanged; Communications.Changed -= PendingChanged; lifetime.Cancel(); lifetime.Dispose(); }
 }

@@ -9,7 +9,7 @@ public sealed class CsvDownloads(ApiClient api, IJSRuntime js)
         var bytes = await api.DownloadCsvAsync(path, ct);
         using var stream = new MemoryStream(bytes, writable: false);
         using var reference = new DotNetStreamReference(stream);
-        await using var module = await js.InvokeAsync<IJSObjectReference>("import", ct, "/ui/js/ui.js");
+        await using var module = await js.InvokeAsync<IJSObjectReference>("import", ct, "/js/ui.js");
         await module.InvokeVoidAsync("downloadCsv", ct, fileName, reference);
     }
 }

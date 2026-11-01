@@ -9,7 +9,7 @@ public sealed class SalePendingStore(IJSRuntime js) : IAsyncDisposable
     private IJSObjectReference? module;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public event Action? Changed;
-    private async Task<IJSObjectReference> Module() => module ??= await js.InvokeAsync<IJSObjectReference>("import", "/ui/js/ui.js");
+    private async Task<IJSObjectReference> Module() => module ??= await js.InvokeAsync<IJSObjectReference>("import", "/js/ui.js");
     private static string Slot(Guid user, Guid tenant) => $"islek.pendingSale.{user:D}.{tenant:D}";
     public async Task<DateOnly> TodayAsync() => DateOnly.ParseExact(await (await Module()).InvokeAsync<string>("todayInIstanbul"), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
     public async Task<PendingSale?> ReadAsync(Guid user, Guid tenant)
@@ -32,7 +32,7 @@ public sealed class SalePendingStore(IJSRuntime js) : IAsyncDisposable
     }
     public async Task CompleteDraftAsync(Guid user, Guid tenant, PendingSale pending)
     {
-        if (pending.DraftId is { } id) await (await Module()).InvokeVoidAsync("completeLegacySaleDraft", user, tenant, id);
+        if (pending.DraftId is { } id) await (await Module()).InvokeVoidAsync("completeSaleDraft", user, tenant, id);
     }
     private static PendingSale Parse(string raw)
     {

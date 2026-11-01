@@ -1,0 +1,126 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject PurchaseReturnPendingStore Store
+@inject SalePendingStore Dates
+@using Microsoft.JSInterop
+@using System.Net
+@using System.Text.Json
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Services.PurchaseReturnPendingStore
+
+<UiDialog Title="@(pending is null ? "Tedarikçiye ürün iadesi" : "Alış iadesi sonucunu kontrol et")" Description="@(pending is null ? receipt is null ? "Mal girişine bağlı iade" : $"{receipt.Number} · {receipt.SupplierName}" : $"{pending.ReceiptNumber ?? receipt?.Number ?? "Önceki mal girişi"} · {pending.SupplierName ?? receipt?.SupplierName}")" Class="receipt-modal" Busy="busy" Closed="Closed">
+    @if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p></div> }
+    @if (loading) { <div class="modal-body"><p role="status">Güncel iade miktarları ve stok yükleniyor…</p></div> }
+    else if (pending is { } command)
+    {
+        var body = command.Payload.Deserialize<PurchaseReturnRequest>(Json)!;
+        <div class="modal-body"><p>Önceki isteğin sonucu henüz doğrulanmadı. Aynı komutu kontrol etmek ikinci iade veya stok çıkışı oluşturmaz. Kapatmak bekleyen kaydı silmez.</p><dl class="details-list"><div><dt>Mal girişi</dt><dd>@(command.ReceiptNumber ?? receipt?.Number ?? "Önceki mal girişi")</dd></div><div><dt>İade tarihi</dt><dd>@body.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>İade nedeni</dt><dd>@body.Reason</dd></div></dl>
+            @foreach (var part in body.Lines)
+            {
+                var label = command.Labels?.FirstOrDefault(x => x.ReceiptLineId == part.ReceiptLineId);
+                var original = receipt?.Lines.FirstOrDefault(x => x.Id == part.ReceiptLineId);
+                <article class="receipt-line"><strong>@(label is not null ? $"{label.Sku} · {label.Name} · Satır {label.Position}" : original is not null ? $"{original.Sku} · {original.Name} · Satır {original.Position}" : $"İade satırı {body.Lines.IndexOf(part) + 1}")</strong><p>@Quantity(part.Quantity) @(label?.Unit ?? original?.Unit)</p></article>
+            }
+        </div><footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Mal girişi detayına dön</button><button class="button" disabled="@busy" @onclick="Retry">@(busy ? "Kontrol ediliyor…" : "Kaydı kontrol et / tekrar dene")</button></footer>
+    }
+    else if (!ready || review)
+    {
+        <div class="modal-body"><p class="muted small">Kalan iade miktarlarını, stoğu ve son stok tarihlerini yeniden kontrol edin.</p><button class="button secondary" @onclick="Initialize">Güncel iade bilgilerini yükle</button></div><footer class="modal-footer"><button class="button secondary" @onclick="() => Closed.InvokeAsync()">Mal girişi detayına dön</button></footer>
+    }
+    else
+    {
+        <EditForm Model="input" OnValidSubmit="Submit" @key="input"><fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">Alış iadesi bilgileri</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+            <p>Gönderilecek ürün miktarlarını girin. İlk mal girişindeki alış fiyatı ve KDV kullanılır. Aynı ürünün tüm satırlarındaki iade toplamı mevcut stoğu aşamaz.</p>
+            @foreach (var row in input.Lines)
+            {
+                <div class="field" @key="row.Line.Id"><label for="@($"purchase-return-{row.Line.Id}")">@row.Line.Sku · @row.Line.Name · Satır @row.Line.Position</label><SaleNumber id="@($"purchase-return-{row.Line.Id}")" @bind-Value="row.Quantity" /><small>İade edilebilir: @Quantity(row.State.ReturnableQuantity) @row.Line.Unit · Mevcut stok: @Quantity(row.State.StockQuantity) @row.Line.Unit · Son stok tarihi: @row.State.MinimumDate.ToString("dd.MM.yyyy")</small><small>Özgün alış fiyatı: @Money(row.Line.UnitPrice) (@(row.Line.PriceMode == "TaxInclusive" ? "KDV dahil" : "KDV hariç")) · KDV %@Quantity(row.Line.TaxRate)</small></div>
+            }
+            @if (input.Lines.Count == 0) { <p>İade edilebilir miktar kalmadı.</p> }
+            <div class="field"><label for="purchase-return-date">İade tarihi</label><InputDate id="purchase-return-date" @bind-Value="input.OperationDate" min="@input.MinimumDate.ToString("yyyy-MM-dd")" max="2100-12-31" /></div>
+            <div class="field"><label for="purchase-return-reason">İade nedeni</label><InputText id="purchase-return-reason" @bind-Value="input.Reason" maxlength="500" /></div>
+            <p class="muted small">Stok düşer, tedarikçi borcu azalır. Tarih seçilen ürünlerin son stok işleminden önce olamaz. Ödenmiş alımlar için tedarikçiden geri alınacak tutar oluşur; para iadesi ayrıca kaydedilir. Kesin tutarlar sunucuda hesaplanır. Kesinleşen iade değiştirilemez/silinemez.</p>
+        </div><footer class="modal-footer"><button class="button secondary" type="button" @onclick="() => Closed.InvokeAsync()">Vazgeç</button><button class="button" type="submit" disabled="@(input.Lines.Count == 0)">@(busy ? "Kaydediliyor…" : "Alış iadesini kaydet")</button></footer></fieldset></EditForm>
+    }
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid ReceiptId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<Guid> Saved { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private ReceiptInfo? receipt;
+    private PurchaseReturnInput input = new();
+    private PendingPurchaseReturn? pending;
+    private Guid user;
+    private bool loading, busy, ready, review, disposed;
+    private string? error;
+    private static string Quantity(decimal value) => value.ToString("#,0.####", CultureInfo.GetCultureInfo("tr-TR"));
+    protected override async Task OnInitializedAsync() { user = Session.User!.UserId; await Initialize(); }
+    private async Task Initialize()
+    {
+        if (loading || busy || disposed) return;
+        loading = true; ready = false; error = null; var ct = lifetime.Token;
+        try
+        {
+            pending = await Store.ReadAsync(user, TenantId);
+            if (disposed) return;
+            var id = pending?.ReceiptId ?? ReceiptId;
+            receipt = await Api.GetAsync<ReceiptInfo>($"api/v1/tenants/{TenantId}/goods-receipts/{id}", ct);
+            if (pending is not null) return;
+            var current = await Api.GetAsync<ReceiptReturns>($"api/v1/tenants/{TenantId}/goods-receipts/{id}/returns", ct);
+            if (current.ReturnableLines.Select(x => x.ReceiptLineId).Distinct().Count() != receipt.Lines.Count) throw new InvalidOperationException("İade bilgileri yüklenemedi. Yeniden deneyin.");
+            var rows = receipt.Lines.Select(x => new PurchaseReturnInputLine(x, current.ReturnableLines.Single(y => y.ReceiptLineId == x.Id))).Where(x => x.State.ReturnableQuantity > 0).ToList();
+            var today = await Dates.TodayAsync();
+            if (disposed) return;
+            var suggested = rows.Select(x => x.State.MinimumDate).Append(receipt.OperationDate).Append(today).Max();
+            input = new() { ReceiptDate = receipt.OperationDate, Lines = rows, OperationDate = suggested }; ready = true; review = false;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task Submit()
+    {
+        if (busy || loading || !ready || review || disposed || pending is not null || receipt is null) return;
+        busy = true; error = null;
+        try
+        {
+            var body = input.ToRequest();
+            var labels = input.Lines.Where(x => x.Quantity > 0).Select(x => new PurchaseReturnLabel(x.Line.Id, x.Line.Sku, x.Line.Name, x.Line.Unit, x.Line.Position)).ToList();
+            var candidate = new PendingPurchaseReturn(Guid.NewGuid(), receipt.Id, JsonSerializer.SerializeToElement(body, Json), receipt.Number, receipt.SupplierName, labels);
+            pending = await Store.ReserveAsync(user, TenantId, candidate);
+            if (pending.Key == candidate.Key) await Post();
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Retry()
+    {
+        if (busy || disposed || pending is null) return;
+        busy = true; error = null;
+        try { await Post(); }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Post()
+    {
+        var command = pending!;
+        try
+        {
+            var result = await Api.PostWithKeyAsync<PurchaseReturnResult>($"api/v1/tenants/{TenantId}/goods-receipts/{command.ReceiptId}/returns", command.Payload, command.Key);
+            if (result.Id != command.Key || result.ReceiptId != command.ReceiptId) throw new ApiException(0, "Alış iadesi sonucu doğrulanamadı.");
+            await Store.ClearAsync(user, TenantId, command); pending = null;
+            if (!disposed) await Saved.InvokeAsync(command.ReceiptId);
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Message;
+            if (ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound || ex.Code is "purchase_return_exceeds_quantity" or "insufficient_stock")
+            { await Store.ClearAsync(user, TenantId, command); pending = null; ready = false; review = true; }
+            else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Alış iadesinin sonucu doğrulanamadı. Yeni iade oluşturmayın; aynı kaydı kontrol edin.";
+        }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

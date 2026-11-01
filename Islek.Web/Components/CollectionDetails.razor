@@ -6,7 +6,7 @@
 </dl><h3>Dağıtım</h3>
 @foreach (var line in Detail.Allocations)
 {
-    <article class="receipt-line"><strong>@line.DocumentNumber · @Money(line.Amount)</strong><p>@(line.Kind == "Sale" ? "Satış tahsilat payı" : "Müşteri devir tahsilatı")</p>@if (line.Kind == "Sale") { <a class="text-button" href="@($"/ui/sales?id={line.TargetId}")">Satışı aç</a> }</article>
+    <article class="receipt-line"><strong>@line.DocumentNumber · @Money(line.Amount)</strong><p>@(line.Kind == "Sale" ? "Satış tahsilat payı" : "Müşteri devir tahsilatı")</p>@if (line.Kind == "Sale") { <a class="text-button" href="@($"/sales?id={line.TargetId}")">Satışı aç</a> }</article>
 }
 </div>
 <footer class="modal-footer"><button class="button secondary" @onclick="() => Back.InvokeAsync()">Açık kalemlere dön</button><button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>

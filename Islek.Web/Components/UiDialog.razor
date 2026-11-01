@@ -18,7 +18,7 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
-        module = await JS.InvokeAsync<IJSObjectReference>("import", "/ui/js/ui.js");
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/ui.js");
         await module.InvokeVoidAsync("openDialog", element);
     }
     public async Task Close()

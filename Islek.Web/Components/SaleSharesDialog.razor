@@ -1,0 +1,147 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject SaleCommunicationPendingStore Store
+@inject NavigationManager Navigation
+@using Microsoft.JSInterop
+@using System.Net
+@using System.Text.Json
+@using static Islek.Web.Services.SaleCommunicationPendingStore
+@using static Islek.Web.Components.SaleDueDateDialog
+
+<UiDialog Title="Satış paylaşım bağlantıları" Description="@(sale?.Number ?? pending?.SaleNumber ?? "Satış")" Class="statement-modal" Busy="busy" Closed="Closed">
+    <SaleShareTools Caption="@(sale is null ? "Satış özeti" : sale.Number + " satış özeti")" Phone="@(sale?.CustomerPhone)" Ready="() => toolsReady = true">
+        <div class="modal-body">
+            @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+            @if (loading) { <p role="status">Paylaşım bağlantıları yükleniyor…</p> }
+            else if (links is null) { <button class="button secondary" @onclick="Initialize">Yeniden dene</button> }
+            else
+            {
+                <p>Bağlantıyı alan kişi bu satış özetini giriş yapmadan görebilir. Paylaşım anındaki tutarlar saklanır; sonraki tahsilat ve iadeler için yeni bağlantı oluşturun.</p>
+                @if (!links.PublicBaseConfigured) { <div class="read-only-note">Yayın adresi henüz tanımlı değil. Bağlantılar yerel test içindir; müşteriye göndermek için internetten erişilebilir HTTPS yayın adresi gerekir.</div> }
+                @if (pending is not null) { <p>Önceki bağlantı isteğinin sonucu doğrulanmadı. Aynı isteği kontrol edin.</p> }
+                <div class="field"><label for="share-days">Bağlantı geçerliliği</label><select id="share-days" @bind="days" disabled="@(busy || pending is not null)"><option value="1">1 gün</option><option value="7">7 gün</option><option value="30">30 gün</option></select></div>
+                <button class="button" disabled="@busy" @onclick="Create">@(busy ? "Kaydediliyor…" : pending is null ? "Paylaşım bağlantısı oluştur" : "Önceki bağlantıyı doğrula")</button>
+                <div class="share-link-list">
+                    @foreach (var entry in links.Entries)
+                    {
+                        var href = Href(entry);
+                        <article @key="entry.Id"><strong>@(entry.Status switch { "Active" => "Aktif", "Expired" => "Süresi dolmuş", _ => "İptal edilmiş" })</strong><p>Oluşturulma: @Timestamp(entry.CreatedAtUtc) · Geçerlilik: @Timestamp(entry.ExpiresAtUtc) · Türkiye saati</p><p>Kaydeden: @entry.CreatedByName</p>
+                            @if (href is not null)
+                            {
+                                <input class="share-link-input" readonly aria-label="@($"Paylaşım bağlantısı {links.Offset + links.Entries.IndexOf(entry) + 1}")" value="@href" />
+                                <div class="heading-actions"><button class="button secondary compact" data-copy disabled="@(busy || !toolsReady)">@(entry.Url is null ? "Yerel bağlantıyı kopyala" : "Bağlantıyı kopyala")</button><a class="button secondary compact" href="@href" target="_blank" rel="noopener noreferrer">Önizle</a>
+                                    @if (entry.Url is not null) { <button class="button secondary compact" data-whatsapp data-message="@(sale!.Number + " satış özeti\n" + href)" disabled="@(busy || !toolsReady)">WhatsApp’ta aç</button> }
+                                </div>
+                            }
+                            @if (entry.Status == "Active") { <button class="button secondary compact" disabled="@busy" @onclick="() => Revoke(entry.Id)">Bağlantıyı iptal et</button> }
+                        </article>
+                    }
+                    @if (links.Entries.Count == 0) { <p>Henüz paylaşım bağlantısı yok.</p> }
+                </div>
+                <div class="statement-pagination"><span>@links.TotalCount kayıt</span><div><button class="button secondary compact" disabled="@(busy || links.Offset == 0)" @onclick="() => LoadPage(Math.Max(0, links.Offset - links.Limit))">Önceki</button><button class="button secondary compact" disabled="@(busy || !links.HasMore)" @onclick="() => LoadPage(links.Offset + links.Limit)">Sonraki</button></div></div>
+                <button class="button secondary" disabled="@busy" @onclick="() => LoadPage(links.Offset)">Bağlantıları yenile</button>
+            }
+            <p data-share-status role="status" aria-live="polite"></p>
+        </div><footer class="modal-footer"><button class="button" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+    </SaleShareTools>
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid SaleId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private Guid user, activeSale;
+    private SaleInfo? sale;
+    private SaleSharePage? links;
+    private PendingSaleCommunication? pending;
+    private bool loading, busy, disposed, toolsReady;
+    private int days = 7;
+    private string? error;
+    protected override async Task OnInitializedAsync() { user = Session.User!.UserId; await Initialize(); }
+    private string Root => $"api/v1/tenants/{TenantId}/sales/{activeSale}/shares";
+    private async Task Initialize()
+    {
+        if (loading || busy || disposed) return;
+        loading = true; error = null; links = null;
+        try
+        {
+            pending = await Store.ReadAsync(user, TenantId, "shares"); activeSale = pending?.SaleId ?? SaleId;
+            if (pending is not null) days = pending.Payload.Deserialize<ShareDuration>(Json)!.Days;
+            sale = await Api.GetAsync<SaleInfo>($"api/v1/tenants/{TenantId}/sales/{activeSale}", lifetime.Token);
+            await ReadPage(0);
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task ReadPage(int offset)
+    {
+        links = await Api.GetAsync<SaleSharePage>($"{Root}?offset={offset}&limit=25", lifetime.Token);
+        if (links.Offset != offset || links.HasMore && links.Entries.Count == 0) throw new InvalidOperationException("Paylaşım listesi değişti. Yeniden yükleyin.");
+    }
+    private async Task LoadPage(int offset)
+    {
+        if (busy || loading || disposed) return;
+        loading = true; error = null;
+        try { await ReadPage(offset); }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (InvalidOperationException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task Create()
+    {
+        if (busy || loading || links is null || disposed || sale is null) return;
+        busy = true; error = null;
+        try
+        {
+            if (pending is null)
+            {
+                if (days is not (1 or 7 or 30)) { error = "1, 7 veya 30 gün seçin."; return; }
+                var key = Guid.NewGuid(); pending = await Store.ReserveAsync(user, TenantId, "shares", key, activeSale, sale.Number, new ShareDuration(days));
+                if (pending.Key != key) { error = "Önceki paylaşım isteğini kontrol edin."; return; }
+            }
+            var command = pending;
+            try
+            {
+                var result = await Api.PostWithKeyAsync<SaleShareResult>($"api/v1/tenants/{TenantId}/sales/{command.SaleId}/shares", command.Payload, command.Key);
+                if (result.Link.Id != command.Key) throw new ApiException(0, "Bağlantı sonucu doğrulanamadı.");
+                await Store.ClearAsync(user, TenantId, "shares", command); pending = null; activeSale = command.SaleId;
+                if (!disposed)
+                {
+                    sale = await Api.GetAsync<SaleInfo>($"api/v1/tenants/{TenantId}/sales/{activeSale}", lifetime.Token);
+                    await ReadPage(0);
+                }
+            }
+            catch (ApiException ex)
+            {
+                error = ex.Message;
+                if (ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound)
+                { await Store.ClearAsync(user, TenantId, "shares", command); pending = null; }
+                else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Bağlantı oluşturma sonucu doğrulanmadı. Aynı isteği kontrol edin.";
+            }
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { busy = false; }
+    }
+    private async Task Revoke(Guid id)
+    {
+        if (busy || loading || disposed) return;
+        busy = true; error = null;
+        try { await Api.DeleteAsync($"{Root}/{id}"); if (!disposed) await ReadPage(links!.Offset); }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (InvalidOperationException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { busy = false; }
+    }
+    private string? Href(SaleShareLink link)
+    {
+        if (link.Status != "Active") return null;
+        if (link.Url is not null && Uri.TryCreate(link.Url, UriKind.Absolute, out var uri) && uri.Scheme == "https" && string.IsNullOrEmpty(uri.UserInfo)) return uri.AbsoluteUri;
+        return link.Path is { } path && path.StartsWith("/s/", StringComparison.Ordinal) && !path.Contains('\\') ? new Uri(new Uri(Navigation.BaseUri), path).AbsoluteUri : null;
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

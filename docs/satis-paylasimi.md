@@ -1,5 +1,7 @@
 # Satış dosyası ve müşteri bağlantısı paylaşımı
 
+Blazor’da `/sales` → **Detay → Paylaşım bağlantıları**, **Görsel / PDF paylaş** ve açık borçta **Hatırlatma hazırla** kullanılabilir. Süreli bağlantı oluşturma/iptal, sayfalı geçmiş, WhatsApp yönlendirmesi, kopyalama ve dosya indirme/paylaşımı mevcut API’lere bağlıdır. Vade/bağlantı/hatırlatma yönetimi işletme sahibine; dosya paylaşımı kasiyerde kendi satışına açıktır. Yeni migration, tünel veya yayın sunucusu gerekmez; müşteriye açık bağlantı için mevcut HTTPS yayın adresi ayarı gerekir.
+
 ## 1. PNG / PDF dosyası
 
 İşletme sahibi **Satışlar → Detay → Görsel / PDF paylaş** ekranında **Görseli hazırla** veya **PDF hazırla** düğmesine basar. Önceki **Yazdır / PDF olarak kaydet** sayfasındaki dosya hazırlama araçları da kullanılabilir. Hazırlama tamamlanınca dosya indirme bağlantısı görünür. Çıktı ürünleri, tahsilat/iade geçmişini ve kalan borcu kapsar; maliyet, kâr ve iç hesap bilgilerini içermez. Resmî fatura değildir.
@@ -22,7 +24,7 @@ WhatsApp Web'e URL ile bir yerel dosya eklenemez. Dosya paylaşımı desteklenmi
 
 Telefonda uygulama telefonun erişebildiği güvenilir bir HTTPS adresinden açılmalıdır. Geliştirme bilgisayarındaki `localhost` telefonun adresi değildir. Yerel dosya oluşturma/indirme, müşteri için yayın adresi tanımlanmasa da çalışır; dosyayı WhatsApp'a eklemek herkese açık bir müşteri bağlantısı gerektirmez. Yeni ekran için ek migration yoktur; Rider'da **Stop → Run** ve tarayıcı yenileme yeterlidir.
 
-Tarayıcı kontrolü `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --whatsapp-sharing-only`: gerçek PNG/PDF baytları, masaüstü ve mobil metin rotaları, alıcı seçimi öncesi açılacak URL, dosya+metin, kullanıcı tıklamasının korunması, paylaşım iptali, dosya üretim hatası ve yeniden deneme, indirme alternatifi ve telefon görünümü. İşletim sistemi paylaşımı taklit edilir; testte gerçek WhatsApp açılmaz veya mesaj gönderilmez. Görseller `.local/ui-artifacts/wp-dosya-*` altında. Gerçek telefon/WhatsApp denemesi yayın sonrasında ayrıca yapılır.
+Tarayıcı kontrolü `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`: gerçek PNG/PDF baytları, masaüstü ve mobil metin rotaları, alıcı seçimi öncesi açılacak URL, dosya+metin, kullanıcı tıklamasının korunması, paylaşım iptali, dosya üretim hatası ve yeniden deneme, indirme alternatifi ve telefon görünümü. İşletim sistemi paylaşımı taklit edilir; testte gerçek WhatsApp açılmaz veya mesaj gönderilmez. Görseller `.local/ui-artifacts/wp-dosya-*` altında. Gerçek telefon/WhatsApp denemesi yayın sonrasında ayrıca yapılır.
 
 Kaynaklar: [WhatsApp bağlantı biçimi](https://faq.whatsapp.com/5913398998672934), [Web Share: dosya/metin, kullanıcı tıklaması ve HTTPS](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/share), [paylaşım hedeflerinin uygulama tarafından öğrenilememesi](https://www.w3.org/TR/web-share/).
 

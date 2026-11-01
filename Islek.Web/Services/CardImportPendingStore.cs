@@ -9,7 +9,7 @@ public sealed class CardImportPendingStore(IJSRuntime js) : IAsyncDisposable
     private IJSObjectReference? module;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public event Action? Changed;
-    private async Task<IJSObjectReference> Module() => module ??= await js.InvokeAsync<IJSObjectReference>("import", "/ui/js/ui.js");
+    private async Task<IJSObjectReference> Module() => module ??= await js.InvokeAsync<IJSObjectReference>("import", "/js/ui.js");
     private static string Slot(Guid user, Guid tenant, string kind)
     {
         if (kind is not ("products" or "parties")) throw new ArgumentException("Geçerli aktarım türü gereklidir.");

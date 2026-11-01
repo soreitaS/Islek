@@ -1,0 +1,35 @@
+@implements IDisposable
+@inject ApiClient Api
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Components.SaleDueDateDialog
+<UiDialog Title="@(data?.Number ?? "Transfer detayı")" Description="@(data?.CommissionAmount > 0 ? "POS aktarımı ve komisyon gideri" : "Hesaplar arası komisyonsuz transfer")" Closed="Closed">
+<div class="modal-body">
+    @if (loading) { <p role="status">Transfer yükleniyor…</p> }
+    else if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="Load">Yeniden dene</button> }
+    else if (data is { } item)
+    {
+        <dl class="details-list"><div><dt>Kaynak hesap</dt><dd>@item.SourceCode · @item.SourceName</dd></div><div><dt>Hedef hesap</dt><dd>@item.TargetCode · @item.TargetName</dd></div><div><dt>Kaynak hesaptan çıkan</dt><dd>@Money(item.Amount)</dd></div><div><dt>Komisyon gideri</dt><dd>@Money(item.CommissionAmount)</dd></div><div><dt>Hedef hesaba giren</dt><dd>@Money(item.NetAmount)</dd></div><div><dt>Transfer tarihi</dt><dd>@item.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Açıklama</dt><dd>@item.Description</dd></div><div><dt>Kaydeden</dt><dd>@item.CreatedByName</dd></div><div><dt>Kayıt zamanı</dt><dd>@Timestamp(item.RecordedAt) · Türkiye saati</dd></div></dl>
+        <p class="muted small">Kaynakta çıkış ve hedefte giriş kaydı oluştu. @if (item.CommissionAmount > 0) { <span>Toplam hesap bakiyesi @Money(item.CommissionAmount) azaldı; aynı tutarda POS komisyon gideri kaydedildi.</span> } else { <span>İşletmenin toplam hesap bakiyesi değişmedi.</span> }</p>
+    }
+</div><footer class="modal-footer"><button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid TransferId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private TransferInfo? data;
+    private bool loading, disposed;
+    private string? error;
+    protected override Task OnInitializedAsync() => Load();
+    private async Task Load()
+    {
+        if (loading || disposed) return;
+        loading = true; error = null;
+        try { var result = await Api.GetAsync<TransferInfo>($"api/v1/tenants/{TenantId}/account-transfers/{TransferId}", lifetime.Token); if (!disposed) data = result; }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

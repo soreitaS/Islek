@@ -1,5 +1,7 @@
 # POS aktarımında komisyon
 
+Blazor’da **Kasa ve banka → Transfer yap** ile POS → banka kesintisi girilir. **POS komisyonları** düğmesi tarihli toplamı, sayfalı listeyi ve transfer detayını açar. Yeni migration gerekmez.
+
 **Kasa ve banka → Transfer yap** yolunu açın. Kaynak olarak POS, hedef olarak banka hesabı seçtiğinizde **Komisyon tutarı (₺)** alanı görünür. Transfer tutarı POS’tan çıkacak toplamdır; komisyonu bankanın kestiği toplam tutar olarak girin. Önizleme hedefe geçecek net tutarı gösterir.
 
 Örnek: Transfer 1.000 TL, komisyon 20 TL → POS’tan 1.000 TL çıkar, bankaya 980 TL girer ve 20 TL POS komisyon gideri kaydedilir. Bankadan ayrıca bir kez daha 20 TL düşülmez. İşletmenin toplam hesap bakiyesi yalnızca komisyon kadar azalır.

@@ -2,7 +2,7 @@
 
 İşletme sahibi **Satışlar → Yeni satış** ekranında kaydedilmemiş sepetini bu tarayıcıda saklayabilir. Taslak satış değildir; stok, cari, kasa/POS/banka hareketi oluşturmaz ve stok ayırmaz.
 
-Blazor arayüzünde de `http://localhost:5289/ui/sales` → **Sepetler / Yeni satış** yoluyla kullanılabilir. Aynı `DraftStore` ve saklama alanı kullanılır. Blazor doğrulaması: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`.
+Blazor arayüzünde de `http://localhost:5289/sales` → **Sepetler / Yeni satış** yoluyla kullanılabilir. Aynı `DraftStore` ve saklama alanı kullanılır. Blazor doğrulaması: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`.
 
 ## Kullanım
 
@@ -43,7 +43,7 @@ Taslaklar **bu cihazdaki bu tarayıcı profilinde**, kullanıcı kimliği ve iş
 
 Yeni veritabanı tablosu veya migration yoktur. Taslaklar `sale-drafts.js`, form yakalama/güncel kontrol `sale-draft-ui.js` üzerinden çalışır. Mevcut satış API'sinin çakışma yanıtına `sale_conflict` kodu eklenmiştir. Çalışan API'yi Rider'da Stop/Run yapıp tarayıcıyı yenileyin.
 
-- `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --sale-drafts-only`: yenileme, yarım giriş, eski vade, iskonto/karma ödeme, bekletme, fiyat ve stok değişikliği, arşiv, iki sekme, kayıp yanıt, tekrar satış koruması, XSS, depolama hatası, kayıt sınırı ve kapsam ayrımı.
+- `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`: yenileme, yarım giriş, eski vade, iskonto/karma ödeme, bekletme, fiyat ve stok değişikliği, arşiv, iki sekme, kayıp yanıt, tekrar satış koruması, XSS, depolama hatası, kayıt sınırı ve kapsam ayrımı.
 - `python3 scripts/dev-db.py test`: mevcut satış, tahsilat, iade, stok, rapor, kimlik ve işletme izolasyonu testleri.
 
 Geçmiş satıştan **Bu satıştan yeni sepet** ile bağımsız taslak oluşturulabilir. Önceki sepet korunur; yeni sepet güncel kart/fiyat/stokla açılır ve eski ödeme/vade/iskontolar taşınmaz. [Ayrıntılar](son-fiyat-ve-tekrar-sepet.md).

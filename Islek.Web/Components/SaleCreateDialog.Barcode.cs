@@ -20,6 +20,7 @@ public partial class SaleCreateDialog
                 !decimal.TryParse(raw.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var quantity) || quantity is <= 0 or > 999999)
                 throw new InvalidOperationException("Bu ürünün miktarını kontrol edin. Miktar artırılamadı.");
             line.Quantity = quantity + 1;
+            line.PriceMemoryRevision++;
         }
         else
         {

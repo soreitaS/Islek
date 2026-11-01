@@ -1,5 +1,7 @@
 # İşletme giderlerini kaydetmek
 
+Blazor’da `http://localhost:5289/expenses` → **Giderler** kullanılabilir. Liste/filtre, gider kaydı, formdan hesap açılışı, detay, POS komisyonları ve dönem özeti Blazor içindedir. Yeni migration gerekmez; yalnız işletme sahibine açıktır.
+
 Rider’da İşlek API’yi Run ile açın. İşletme sahibi sol menüden **Giderler → Gider ekle** yolunu kullanır. Kategori, açıklama, ödemenin çıktığı kasa/banka hesabı, ödenen tutar ve ödeme tarihi girilir. Belge/referans isteğe bağlıdır. **Gideri kaydet** sonrasında belge numarası, hesap, tutar ve kaydeden kullanıcı görünür.
 
 Kategoriler: Kira, Elektrik, Su, İnternet, Kargo, Personel, Bakım, Diğer. Bu aşamada kategoriler sabittir. Hesap seçimleri bütün hesap sayfalarından yüklenir; POS hesapları seçime dahil edilmez. Hesap yoksa Hesap oluştur düğmesi kullanılabilir.

@@ -1,5 +1,7 @@
 # Tedarikçiye ürün iadesi
 
+Blazor’da da `http://localhost:5289/receipts` → **Mal girişleri → Detay → Tedarikçiye iade** kullanılabilir. Özgün satırlar, kalan iade miktarları, mevcut stok ve son stok tarihleri güncel API'den okunur. Aynı ürünün farklı satırları toplam stokla birlikte kontrol edilir. Kayıp yanıtta **Alış iadesi sonucunu kontrol et** aynı UUID/gövdeyle devam eder. Yeni migration gerekmez; yalnız işletme sahibine açıktır. Tedarikçiden para iadesi de belge detayından Blazor içinde kaydedilir.
+
 İşletme sahibi **Mal girişleri → Detay → Tedarikçiye iade** yolunu kullanır. Kaynak mal girişinin satırlarından gönderilecek miktarları, iade tarihini ve nedenini girip **Alış iadesini kaydet** düğmesine basın. Seçilmeyen satırlar sıfır kalır. Detay ekranında iade geçmişi, iade sonrası alım tutarı, kalan borç ve tedarikçiden geri alınacak tutar görünür.
 
 Örnek: 10 adet ürün 120 TL KDV dahil birim fiyatla alındı. 2 adet iade edilince stok 2 azalır, tedarikçiye borç 240 TL azalır. Alımın tamamı önceden ödenmişse 240 TL geri alınacak tutar oluşur. Bu kayıt kasa veya bankaya para girişi yapmaz; [tedarikçiden para iadesi](tedarikciden-para-iadesi.md) ayrı kaydedilir. Bu kayıt resmî iade faturası düzenlemez.

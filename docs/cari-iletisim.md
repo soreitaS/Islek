@@ -1,6 +1,6 @@
 # Cari iletişim bilgileri
 
-31 Ekim 2026: Cari listesi, ekleme, detay ve iletişim düzenleme Blazor `/ui/parties` arayüzünde de hazırdır. Mevcut tasarım, sürüm kontrolü, atomik doğrulama ve Genel Müşteri kısıtı korunur. [Blazor geçiş rehberi](blazor-donusumu.md).
+31 Ekim 2026: Cari listesi, ekleme, detay ve iletişim düzenleme Blazor `/parties` arayüzünde de hazırdır. Mevcut tasarım, sürüm kontrolü, atomik doğrulama ve Genel Müşteri kısıtı korunur. [Blazor geçiş rehberi](blazor-donusumu.md).
 
 **Cariler → Cari ekle** ekranında isteğe bağlı **Telefon** ve **E-posta** alanları bulunur. Mevcut cariler için **Cariler → Detay → İletişim bilgilerini düzenle** yolunu kullanın. Alanı boş bırakarak kayıtlı bilgiyi kaldırabilirsiniz. İki alan birlikte kaydedilir; geçersiz bir alan varsa hiçbiri değiştirilmez.
 
@@ -61,4 +61,4 @@ Migration **20261021184719_AddPartyContacts**, `parties.phone` (nullable varchar
 
 Domain/PostgreSQL/API testleri yerel/uluslararası biçimler, geçersiz girişler, atomik doğrulama, alanları temizleme, eşzamanlı düzenleme, CSRF/owner/işletme sınırı, güncel WhatsApp telefonu, müşteri çıktısına iletişim alanı sızmaması, yeni CSV roundtrip ve eski dosya uyumunu kapsar.
 
-Tarayıcı: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --party-contacts-only`. Oluşturma, doğrulama, eski form çakışması, temizleme, masaüstü/telefon düzenleme, kayıtlı numarayla Web/uygulama yönlendirmesi ve paylaşım bağlantısı test edilir. WhatsApp açılışı yakalanır; gerçek mesaj gönderilmez. Görseller `.local/ui-artifacts/cari-iletisim-*` altındadır.
+Tarayıcı: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`. Oluşturma, doğrulama, eski form çakışması, temizleme, masaüstü/telefon düzenleme, kayıtlı numarayla Web/uygulama yönlendirmesi ve paylaşım bağlantısı test edilir. WhatsApp açılışı yakalanır; gerçek mesaj gönderilmez. Görseller `.local/ui-artifacts/cari-iletisim-*` altındadır.

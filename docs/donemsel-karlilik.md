@@ -1,5 +1,7 @@
 # Dönemsel kârlılık özeti
 
+Blazor’da **Giderler → Dönem özeti** üzerinden aynı rapor açılır. Tarih filtresi, kategori dağılımı ve tüm tutarlar mevcut API’den gelir. Yeni migration gerekmez. **Genel bakış → Dönem özeti** de aynı Blazor bileşenini açar.
+
 İşletme sahibi **Genel bakış → Dönem özeti** veya **Giderler → Dönem özeti** ile açar. İlk görünüm bu ayın ilk günü–bugün aralığıdır. Başlangıç/bitiş tarihini değiştirip **Göster** düğmesine basın; **Tüm tarihler** sınırları kaldırır. Çalışan ekranı veya API’yi kullanamaz.
 
 ## Hesaplama

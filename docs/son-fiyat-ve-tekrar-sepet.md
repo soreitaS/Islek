@@ -1,5 +1,7 @@
 # Müşteriye son satış fiyatı ve geçmiş satıştan yeni sepet
 
+Blazor arayüzünde de `http://localhost:5289/sales` üzerinden kullanılır. Son fiyat ürün satırının altında, tekrar sepet **Detay → Bu satıştan yeni sepet** yolundadır. Ortak API ve tarayıcı sepet alanı kullanılır; yeni migration gerekmez. Blazor testi: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`.
+
 ## Son satış fiyatını görme
 
 **Satışlar → Yeni satış** ekranında kayıtlı müşteriyi ve ürünü seçin. Ürün satırının altında **Bu müşteriye son satış** bölümü açılır. Tarih, satış numarası, miktar, birim fiyat, KDV oranı/türü, varsa satır iskontosu ve iskonto sonrası birim değerler gösterilir. Barkodla eklenen ürünlerde de aynı bilgi alınır.
@@ -47,6 +49,6 @@ Tekrar şablonunda orijinal miktarlar ve güncel ürünler bulunur. Maliyet, kâ
 
 Okumalar tenant filtreleri ve RLS altında tutarlı veritabanı görüntüsü kullanır. Fiyat isteklerinde müşteri/ürün/oturum/işletme ve istek sırası kontrol edilir; geç gelen sonuç başka satır veya müşteriye uygulanmaz. Yanıtlar önbelleğe alınmaz. Taslak oluşturma da sunucuda mali belge veya hareket yazmaz.
 
-Bu özellik şema değişikliği ve yeni migration gerektirmez. API yeniden başlatılmalıdır. Doğrulama: `python3 scripts/dev-db.py test`; arayüz: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --sales-memory-only`.
+Bu özellik şema değişikliği ve yeni migration gerektirmez. API yeniden başlatılmalıdır. Doğrulama: `python3 scripts/dev-db.py test`; arayüz: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`.
 
 Sıradaki adım **güncel alış maliyeti ve hedef marja göre fiyat kontrolü/önerisi**dir. Geçmiş satışın dondurulmuş maliyeti bu hesapla değiştirilmez.

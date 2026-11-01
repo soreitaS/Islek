@@ -1,0 +1,11 @@
+@page "/expenses"
+@inject WorkspaceSession Session
+<PageTitle>Giderler · İşlek</PageTitle>
+<WorkspaceGate>
+    @if (Session.Tenant is { } membership)
+    {
+        @if (membership.IsOwner) { <ExpenseCatalog @key="membership.TenantId" Membership="membership" SelectedExpense="Id" /> }
+        else { <p class="read-only-note">Giderlere erişmek için işletme sahibi yetkisi gerekir.</p> }
+    }
+</WorkspaceGate>
+@code { [SupplyParameterFromQuery] public Guid? Id { get; set; } }

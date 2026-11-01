@@ -1,0 +1,125 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject SaleCommunicationPendingStore Store
+@using Microsoft.JSInterop
+@using System.Net
+@using System.Text.Json
+@using static Islek.Web.Services.SaleCommunicationPendingStore
+@using static Islek.Web.Components.SaleDueDateDialog
+@using static Islek.Web.Components.SaleDetails
+
+@if (showFile && result is not null)
+{
+    <SaleFileShareDialog TenantId="TenantId" SaleId="result.Reminder.SaleId" Caption="@message" Closed="BackFromFile" />
+}
+else
+{
+<UiDialog Title="Hatırlatma hazırla" Description="@(result?.Reminder.Number ?? pending?.SaleNumber ?? "Güncel ödeme bilgileri")" Class="reminder-modal" Busy="busy" Closed="Closed">
+    <SaleShareTools Phone="@(result?.Reminder.Phone)" Ready="() => toolsReady = true">
+        <div class="modal-body">
+            @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+            @if (notice is not null) { <p class="form-notice" role="status">@notice</p> }
+            @if (loading) { <p role="status">Hatırlatma hazırlanıyor…</p> }
+            else if (result is not null)
+            {
+                var reminder = result.Reminder;
+                <p>@reminder.CustomerName · Kalan borç: <strong>@Money(reminder.RemainingAmount)</strong><br />Vade: @Date(reminder.DueDate)</p>
+                <p class="muted small">@Timestamp(reminder.PreparedAtUtc) itibarıyla hazırlanmıştır. Göndermeden önce tutarı kontrol edin.</p>
+                <div class="field"><label for="reminder-message">Hatırlatma mesajı</label><textarea id="reminder-message" data-message @bind="message" @bind:event="oninput" maxlength="4000" rows="9" disabled="@busy"></textarea></div>
+                <p>@(reminder.Phone is null ? "WhatsApp’ta alıcıyı seçip gönderin." : $"WhatsApp’ta {reminder.Phone} numaralı müşterinin sohbeti açılır.")</p>
+                <div class="field"><label for="reminder-link-days">Satış özeti bağlantısının geçerliliği</label><select id="reminder-link-days" @bind="days" disabled="@(busy || pending is not null || result.Link is not null || !result.PublicBaseConfigured)"><option value="1">1 gün</option><option value="7">7 gün</option><option value="30">30 gün</option></select></div>
+                @if (!result.PublicBaseConfigured) { <p class="muted small">Bağlantı eklemek uygulama internetten yayınlandığında kullanılabilir. Bağlantısız mesajı şimdi paylaşabilirsiniz.</p> }
+                @if (result.Link is not null) { <p class="muted small">Bağlantı eklendi. Bu özet sabittir; sonraki tahsilat ve vade değişiklikleri bağlantıya yansımaz.</p> }
+            }
+            @if (pending is not null)
+            {
+                <p>Önceki bağlantı isteğinin sonucu doğrulanmadı. Aynı kayıt kontrol edilecek.</p>
+                <button class="button secondary" disabled="@busy" @onclick="AddLink">Bağlantı sonucunu kontrol et</button>
+            }
+            else if (result is not null && result.Link is null)
+            { <button class="button secondary" disabled="@(busy || !result.PublicBaseConfigured)" @onclick="AddLink">Güncel satış özeti bağlantısı ekle</button> }
+            <p data-share-status role="status" aria-live="polite"></p>
+        </div><footer class="modal-footer">
+            @if (result is not null)
+            {
+                <button class="button secondary" disabled="@(busy || !ValidMessage)" @onclick="OpenFile">Görselle paylaş</button><button class="button secondary" data-copy disabled="@(busy || !toolsReady || !ValidMessage)">Mesajı kopyala</button><button class="button" data-whatsapp disabled="@(busy || !toolsReady || !ValidMessage)">WhatsApp’ta aç</button>
+            }
+            <button class="button secondary" disabled="@(busy || loading)" @onclick="Load">Bilgileri yenile</button><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Kapat</button>
+        </footer>
+    </SaleShareTools>
+</UiDialog>
+}
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid SaleId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private SaleReminderResult? result;
+    private PendingSaleCommunication? pending;
+    private Guid user, activeSale;
+    private string message = "";
+    private string? error, notice;
+    private bool loading, busy, disposed, showFile, toolsReady;
+    private int days = 7;
+    private bool ValidMessage => !string.IsNullOrWhiteSpace(message) && message.Trim().Length <= 4000;
+    private void OpenFile() { toolsReady = false; showFile = true; }
+    private void BackFromFile() { toolsReady = false; showFile = false; }
+    protected override async Task OnInitializedAsync() { user = Session.User!.UserId; await Load(); }
+    private async Task Load()
+    {
+        if (loading || busy || disposed) return;
+        loading = true; error = notice = null; result = null;
+        try
+        {
+            pending = await Store.ReadAsync(user, TenantId, "reminder"); activeSale = pending?.SaleId ?? SaleId;
+            if (pending is not null) days = pending.Payload.Deserialize<ShareDuration>(Json)!.Days;
+            var response = await Api.GetAsync<SaleReminderResult>($"api/v1/tenants/{TenantId}/sales/{activeSale}/reminder", lifetime.Token);
+            if (!disposed) { result = response; message = response.Reminder.Message; }
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task AddLink()
+    {
+        if (busy || loading || disposed || pending is null && (result is null || result.Link is not null || !result.PublicBaseConfigured || !ValidMessage)) return;
+        busy = true; error = notice = null;
+        try
+        {
+            if (pending is null)
+            {
+                if (days is not (1 or 7 or 30)) { error = "1, 7 veya 30 gün seçin."; return; }
+                var key = Guid.NewGuid(); pending = await Store.ReserveAsync(user, TenantId, "reminder", key, activeSale, result!.Reminder.Number, new ShareDuration(days));
+                if (pending.Key != key) { error = "Önceki hatırlatma bağlantısını kontrol edin."; return; }
+            }
+            var command = pending;
+            try
+            {
+                var response = await Api.PostWithKeyAsync<SaleReminderResult>($"api/v1/tenants/{TenantId}/sales/{command.SaleId}/reminder/link", command.Payload, command.Key);
+                if (response.Link?.Id != command.Key || response.Reminder.SaleId != command.SaleId) throw new ApiException(0, "Hatırlatma bağlantısı doğrulanamadı.");
+                await Store.ClearAsync(user, TenantId, "reminder", command); pending = null;
+                if (disposed) return;
+                var before = result?.Reminder; var after = response.Reminder;
+                var same = before?.SaleId == after.SaleId && before.RemainingAmount == after.RemainingAmount && before.DueDate == after.DueDate && before.CustomerName == after.CustomerName;
+                var combined = message.TrimEnd() + "\n\nSatış özeti: " + response.Link.Url;
+                message = same && !string.IsNullOrWhiteSpace(message) && combined.Length <= 4000 ? combined : after.Message;
+                if (!same || combined.Length > 4000) notice = "Mesaj güncel tutar, vade ve bağlantıyla yeniden hazırlandı. Göndermeden önce kontrol edin.";
+                result = response; activeSale = command.SaleId;
+            }
+            catch (ApiException ex)
+            {
+                error = ex.Message;
+                if (ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound || ex.Code is "receivable_closed" or "reminder_changed" or "reminder_link_inactive")
+                {
+                    await Store.ClearAsync(user, TenantId, "reminder", command); pending = null; result = null;
+                }
+                else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Hatırlatma bağlantısının sonucu doğrulanamadı. Aynı kaydı kontrol edin.";
+            }
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

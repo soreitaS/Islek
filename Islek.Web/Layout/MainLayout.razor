@@ -2,8 +2,6 @@
 @implements IDisposable
 @inject WorkspaceSession Session
 @inject NavigationManager Navigation
-@inject Microsoft.JSInterop.IJSRuntime JS
-@using Microsoft.JSInterop
 
 <a class="skip-link" href="#main-content">İçeriğe geç</a>
 @if (Session.User is { } user && Session.Tenant is { } tenant && IsWorkspace)
@@ -22,7 +20,7 @@
             </nav>
             <div class="sidebar-bottom"><div class="sidebar-note"><UiIcon Name="shield" /><span>Her şey kendi işletmende.</span></div><div class="profile-row"><button class="profile-link" type="button" @onclick="ChooseTenant" aria-label="İşletmelerim"><span class="avatar" aria-hidden="true">@Initials(user.DisplayName)</span><span><strong>@user.DisplayName</strong><small>Hesabım</small></span></button><button class="logout-button" type="button" disabled="@busy" @onclick="Logout" aria-label="Çıkış yap"><UiIcon Name="logout" /></button></div></div>
         </aside>
-        <div class="workspace-body"><header class="topbar"><button class="mobile-menu" type="button" @onclick="() => menuOpen = !menuOpen" aria-label="Ana menüyü aç" aria-expanded="@menuOpen"><UiIcon Name="menu" /></button><div class="breadcrumb">Çalışma alanı<span>/</span><strong>@(CurrentPage switch { "transfers" => "CSV aktarımı", "parties" => "Cariler", "sales" => "Satışlar", _ => "Ürünler" })</strong></div><div class="topbar-right"><span class="topbar-date">@DateTime.Today.ToString("d MMMM yyyy", Turkish)</span><button class="icon-button" type="button" @onclick="ChooseTenant" aria-label="Hesabım"><span class="avatar" aria-hidden="true">@Initials(user.DisplayName)</span></button></div></header>
+        <div class="workspace-body"><header class="topbar"><button class="mobile-menu" type="button" @onclick="() => menuOpen = !menuOpen" aria-label="Ana menüyü aç" aria-expanded="@menuOpen"><UiIcon Name="menu" /></button><div class="breadcrumb">Çalışma alanı<span>/</span><strong>@(CurrentPage switch { "members" => "Ekip", "overview" => "Genel bakış", "transfers" => "CSV aktarımı", "parties" => "Cariler", "sales" => "Satışlar", "receipts" => "Mal girişleri", "accounts" => "Kasa ve banka", "expenses" => "Giderler", _ => "Ürünler" })</strong></div><div class="topbar-right"><span class="topbar-date">@DateTime.Today.ToString("d MMMM yyyy", Turkish)</span><button class="icon-button" type="button" @onclick="ChooseTenant" aria-label="Hesabım"><span class="avatar" aria-hidden="true">@Initials(user.DisplayName)</span></button></div></header>
             <main class="main" id="main-content">
                 @if (error is not null) { <p role="alert" class="form-error">@error</p> }
                 @Body
@@ -52,19 +50,16 @@ else
     private void LocationChanged(object? sender, LocationChangedEventArgs args) { menuOpen = false; Refresh(); }
     private void CloseMenu() => menuOpen = false;
     private void KeyDown(KeyboardEventArgs args) { if (args.Key == "Escape") CloseMenu(); }
-    private void ChooseTenant() { CloseMenu(); Navigation.NavigateTo("/ui/tenants"); }
-    private async Task Navigate(string page)
+    private void ChooseTenant() { CloseMenu(); Navigation.NavigateTo("/tenants"); }
+    private void Navigate(string page)
     {
         CloseMenu();
-        if (page is "products" or "parties" or "transfers" or "sales") { Navigation.NavigateTo($"/ui/{page}"); return; }
-        if (Session.User is null || Session.Tenant is null) return;
-        await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/ui/js/ui.js");
-        await module.InvokeVoidAsync("openLegacy", page, Session.User.UserId, Session.Tenant.TenantId);
+        Navigation.NavigateTo($"/{page}");
     }
     private async Task Logout()
     {
         busy = true; error = null;
-        try { await Session.LogoutAsync(); Navigation.NavigateTo("/ui/login"); }
+        try { await Session.LogoutAsync(); Navigation.NavigateTo("/login"); }
         catch (ApiException ex) { error = ex.Message; }
         finally { busy = false; }
     }

@@ -1,0 +1,46 @@
+@implements IAsyncDisposable
+@inject Microsoft.JSInterop.IJSRuntime JS
+@using Microsoft.JSInterop
+<div @ref="host">@ChildContent</div>
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public string Caption { get; set; } = "Satış özeti";
+    [Parameter] public string? Phone { get; set; }
+    [Parameter] public EventCallback Ready { get; set; }
+    private ElementReference host;
+    private IJSObjectReference? module;
+    private string? token;
+    private Task? initialization;
+    private bool disposed;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (disposed) return;
+        if (firstRender)
+        {
+            initialization = Initialize();
+            await initialization;
+        }
+        if (!disposed && module is not null && token is not null) await module.InvokeVoidAsync("context", token, Caption, Phone);
+    }
+    private async Task Initialize()
+    {
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/sale-sharing.js");
+        if (disposed) return;
+        token = await module.InvokeAsync<string>("attach", host);
+        if (!disposed) await Ready.InvokeAsync();
+    }
+    public async Task ClearAsync() { if (module is not null && token is not null && !disposed) await module.InvokeVoidAsync("clear", token); }
+    public async Task<PreparedSaleFile?> PrepareAsync(byte[] bytes, string filename, string mime)
+    {
+        if (module is null || token is null || disposed) return null;
+        using var stream = new MemoryStream(bytes);
+        using var reference = new DotNetStreamReference(stream);
+        return await module.InvokeAsync<PreparedSaleFile?>("prepare", token, filename, mime, reference);
+    }
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        if (initialization is not null) await initialization;
+        if (module is not null) { if (token is not null) await module.InvokeVoidAsync("detach", token); await module.DisposeAsync(); }
+    }
+}

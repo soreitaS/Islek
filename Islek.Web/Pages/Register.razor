@@ -6,9 +6,9 @@
 <AuthFrame Register="true">
     @if (registered)
     {
-        <p class="form-notice" role="status">Hesabınız oluşturuldu. E-posta ve parolanızla giriş yapabilirsiniz.</p><a class="button full" href="/ui/login">Giriş yap<UiIcon Name="arrow" /></a>
+        <p class="form-notice" role="status">Hesabınız oluşturuldu. E-posta ve parolanızla giriş yapabilirsiniz.</p><a class="button full" href="/login">Giriş yap<UiIcon Name="arrow" /></a>
     }
-    else if (Session.User is not null) { <a class="button full" href="/ui/tenants">İşletmelerime git<UiIcon Name="arrow" /></a> }
+    else if (Session.User is not null) { <a class="button full" href="/tenants">İşletmelerime git<UiIcon Name="arrow" /></a> }
     else
     {
         <EditForm Model="input" OnValidSubmit="Submit">

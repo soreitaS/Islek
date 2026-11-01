@@ -1,10 +1,31 @@
 @page "/"
 @inject WorkspaceSession Session
 @inject NavigationManager Navigation
-
+@inject Microsoft.JSInterop.IJSRuntime JS
+@using Microsoft.JSInterop
 <PageTitle>İşlek</PageTitle>
 <p role="status">Çalışma alanınız açılıyor…</p>
-
 @code {
-    protected override void OnInitialized() => Navigation.NavigateTo(Session.User is null ? "/ui/login" : "/ui/tenants", replace: true);
+    private static readonly HashSet<string> OldPages = ["overview", "products", "parties", "receipts", "sales", "accounts", "expenses", "members"];
+    protected override async Task OnInitializedAsync()
+    {
+        if (Session.User is not { } user) { Navigation.NavigateTo("/login", replace: true); return; }
+        var page = new Uri(Navigation.Uri).Fragment.TrimStart('#');
+        if (OldPages.Contains(page))
+        {
+            try
+            {
+                await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "/js/ui.js");
+                var preference = await module.InvokeAsync<string?>("readTenantPreference", user.UserId.ToString("D"));
+                if (Guid.TryParse(preference, out var id) && Session.Memberships.Any(x => x.TenantId == id))
+                {
+                    await Session.SelectAsync(id);
+                    Navigation.NavigateTo("/" + page, replace: true); return;
+                }
+            }
+            catch (JSException) { }
+            catch (ApiException) { }
+        }
+        Navigation.NavigateTo(Session.User is null ? "/login" : "/tenants", replace: true);
+    }
 }

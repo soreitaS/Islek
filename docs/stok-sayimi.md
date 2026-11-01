@@ -1,6 +1,6 @@
 # Stok sayımı ve düzeltme
 
-31 Ekim 2026: Blazor `/ui/` arayüzünde de **Ürünler → Detay → Stok sayımı** ve **Stok hareketleri → Stok sayımı** kullanılabilir. Sonucu belirsiz isteklerde ürün listesindeki **Sayım sonucunu kontrol et** düğmesi aynı anahtarla kurtarma sağlar; depolama kapalıysa yeni istek gönderilmez. [Blazor dönüşümü](blazor-donusumu.md).
+31 Ekim 2026: Blazor `/` arayüzünde de **Ürünler → Detay → Stok sayımı** ve **Stok hareketleri → Stok sayımı** kullanılabilir. Sonucu belirsiz isteklerde ürün listesindeki **Sayım sonucunu kontrol et** düğmesi aynı anahtarla kurtarma sağlar; depolama kapalıysa yeni istek gönderilmez. [Blazor dönüşümü](blazor-donusumu.md).
 
 İşletme sahibi **Ürünler → Detay → Stok sayımı** yolundan rafta saydığı toplam miktarı kaydeder. **Stok hareketleri** ekranından da sayım açılabilir. Sistem miktarı ile sayılan miktar arasındaki fark yeni stok hareketi olur; eski hareketler değiştirilmez. Cari borç, tahsilat veya ödeme oluşmaz.
 
@@ -14,7 +14,7 @@ Yerel migration `AddStockCounts`, `python3 scripts/dev-db.py migrate` ile uygula
 
 Ürün oluşturma API'si isteğe bağlı `initialStockQuantity`, `initialUnitCost`, `initialStockDate` alanlarını kabul eder. Miktar 0–1.000.000, maliyet 0–1.000.000.000 ve en fazla dört ondalıktır. Pozitif miktarda maliyet ve 2000–2100 arası tarih gerekir; sıfır/boş miktarda maliyet ve tarih gönderilmez. Hizmette üç alan da boş olmalıdır. Eski API istemcileri alanları göndermeden ürün oluşturabilir. Yanıttaki `stockQuantity` açılış miktarını içerir; maliyet yanıt sözleşmesine eklenmez. Ürün kodu/barkod benzersizliği aynı ürünün yeniden kaydını engeller; kayıp yanıttan sonra kodu değiştirip tekrar oluşturmak yerine Ürünler listesini kontrol edin.
 
-Yeni migration gerekmez. Rider'da **Stop → Run** ve tarayıcıda yenileme yeterlidir. PostgreSQL/API testleri maliyetli satış, yetki, işletme sınırı, eksik/geçersiz alanlar, sıfır/bedelsiz/hizmet ve outbox hatasında ürün dahil tam rollback'i kapsar. Tarayıcı kontrolü: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --opening-stock-only`.
+Yeni migration gerekmez. Rider'da **Stop → Run** ve tarayıcıda yenileme yeterlidir. PostgreSQL/API testleri maliyetli satış, yetki, işletme sınırı, eksik/geçersiz alanlar, sıfır/bedelsiz/hizmet ve outbox hatasında ürün dahil tam rollback'i kapsar. Tarayıcı kontrolü: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`.
 
 ## Kullanım
 

@@ -1,0 +1,83 @@
+@implements IDisposable
+@inject ApiClient Api
+@using System.Net
+@using static Islek.Web.Components.SaleDueDateDialog
+<UiDialog Title="Kasiyer yetkileri" Description="@(member?.DisplayName ?? "Çalışanın güncel yetkileri")" Busy="busy" Closed="Closed">
+    @if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p></div> }
+    @if (loading) { <div class="modal-body"><p role="status">Yetkiler ve son değişiklikler yükleniyor…</p></div> }
+    else if (review || member is null)
+    {
+        <div class="modal-body"><p>Yeni değişiklik göndermeden önce güncel yetkileri yeniden yükleyip inceleyin.</p><button class="button secondary" @onclick="Load">Güncel yetkileri yükle</button></div><footer class="modal-footer"><button class="button secondary" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+    }
+    else if (!member.IsActive || member.Role == "Owner")
+    {
+        <div class="modal-body"><p>Yalnız etkin çalışan veya kasiyerin satış yetkileri değiştirilebilir. Pasif üyeyi önce ekip listesinden etkinleştirin. İşletme sahibi rolü bu ekrandan verilemez veya değiştirilemez.</p></div><footer class="modal-footer"><button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
+    }
+    else
+    {
+        <EditForm Model="input" OnValidSubmit="Submit" @key="input"><fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">Kasiyer yetki bilgileri</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+            <div class="field"><label for="working-role">Çalışma rolü</label><InputSelect id="working-role" @bind-Value="input.Role" @bind-Value:after="RoleChanged"><option value="Employee">Çalışan · salt okunur</option><option value="Cashier">Kasiyer</option></InputSelect></div>
+            <fieldset class="receipt-line" @key="input.Role" disabled="@(input.Role != "Cashier")"><legend>Satış izinleri</legend>
+                <label class="permission-check"><InputCheckbox @bind-Value="input.CanCollectPayments" />Peşin satış ve tahsilat</label>
+                <label class="permission-check"><InputCheckbox @bind-Value="input.CanSellOnCredit" />Veresiye satış</label>
+                <label class="permission-check"><InputCheckbox @bind-Value="input.CanReturnSales" />Kendi satışına ürün iadesi</label>
+                <label class="permission-check"><InputCheckbox @bind-Value="input.CanRefundSales" />Kendi satışına para iadesi</label>
+                <label class="permission-check"><InputCheckbox @bind-Value="input.CanChangeSalePrices" />Satış fiyatı / KDV değiştirme</label>
+                <div class="field"><label for="cashier-discount">En fazla iskonto (%)</label><SaleNumber id="cashier-discount" @bind-Value="input.MaxDiscountPercent" /><small>0: iskonto yok. Tutar indirimi de satır tutarına göre bu yüzdeyle sınırlandırılır.</small></div>
+            </fieldset>
+            <p class="muted small">Kasiyer yalnız kendi satışlarını görür. Maliyet, kâr, hesap bakiyeleri ve ekip yönetimi açılmaz. Fiyat değiştirme izni, kart fiyatından farklı fiyat/KDV girmeye izin verir.</p>
+            <div class="field"><label for="access-reason">Yetki değişikliği nedeni</label><InputText id="access-reason" @bind-Value="input.Reason" maxlength="500" /></div>
+            @if (history.Count > 0) { <section><h3>Son değişiklikler</h3>@foreach (var row in history) { <p class="muted small">@Timestamp(row.CreatedAtUtc) · Türkiye saati · @row.CreatedByName · @row.Reason</p> }</section> }
+        </div><footer class="modal-footer"><button class="button secondary" type="button" @onclick="() => Closed.InvokeAsync()">Vazgeç</button><button class="button" type="submit">@(busy ? "Kaydediliyor…" : "Yetkileri kaydet")</button></footer></fieldset></EditForm>
+    }
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid MemberId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback Saved { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private MemberInfo? member;
+    private MemberPermissionsInput input = new();
+    private List<MemberAccessHistory> history = [];
+    private bool loading, busy, review, disposed;
+    private string? error;
+    protected override Task OnInitializedAsync() => Load();
+    private void RoleChanged() { if (input.Role == "Employee") input.ClearPermissions(); }
+    private async Task Load()
+    {
+        if (loading || busy || disposed) return;
+        loading = true; error = null; var ct = lifetime.Token;
+        try
+        {
+            var root = $"api/v1/tenants/{TenantId}/memberships";
+            var m = Api.GetAsync<List<MemberInfo>>(root, ct);
+            var h = Api.GetAsync<List<MemberAccessHistory>>($"{root}/{MemberId}/sales-permissions/history", ct);
+            await Task.WhenAll(m, h); if (disposed) return;
+            member = (await m).SingleOrDefault(x => x.Id == MemberId) ?? throw new ApiException(HttpStatusCode.NotFound, "Ekip üyesi bulunamadı.");
+            history = await h; input = MemberPermissionsInput.From(member); review = false;
+        }
+        catch (ApiException ex) { error = ex.Message; review = true; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task Submit()
+    {
+        if (busy || loading || disposed || review || member is null || !member.IsActive || member.Role == "Owner") return;
+        busy = true; error = null;
+        try
+        {
+            var result = await Api.PutAsync<MemberInfo>($"api/v1/tenants/{TenantId}/memberships/{MemberId}/sales-permissions", input.ToRequest(member.Version));
+            if (result.Id != member.Id || result.UserId != member.UserId) throw new ApiException(0, "Yetki değişikliğinin sonucu doğrulanamadı.");
+            if (!disposed) await Saved.InvokeAsync();
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Message;
+            if (ex.Status is HttpStatusCode.Conflict or HttpStatusCode.NotFound || (int)ex.Status == 0 || (int)ex.Status >= 500)
+            { review = true; if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Yetki değişikliğinin sonucu doğrulanamadı. Yeniden göndermeden önce güncel yetkileri yükleyip son değişiklikleri inceleyin."; }
+        }
+        finally { busy = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

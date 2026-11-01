@@ -1,5 +1,7 @@
 # Müşteriye para iadesi kaydı
 
+Blazor’da da `http://localhost:5289/sales` → **Detay → Para iadesi yap** kullanılabilir. Güncel geri ödenecek tutar, en erken geri ödeme tarihi, yöntemle uyumlu hesap seçimi ve geri ödeme geçmişi desteklenir. Kayıp yanıtta aynı komutla **Kaydı kontrol et / tekrar dene** yapılır. İşletme sahibi veya kendi satışında geri ödeme izni olan kasiyer kullanır. Bu taşıma yeni migration gerektirmez.
+
 İşletme sahibi müşteriye yaptığı geri ödemeyi **Satışlar → Detay → Para iadesi yap** yolundan kaydeder. Bu işlem banka transferi veya kart iadesi başlatmaz. Stok değişmez; ürün iadesi ayrı belgedir. Tahsilat ve ürün iadesi geçmişi korunur.
 
 Yerel migration’lar `python3 scripts/dev-db.py migrate` ile uygulanır. Rider’da **İşlek API → Run**, çalışıyorsa **Stop → Run** kullanılır.

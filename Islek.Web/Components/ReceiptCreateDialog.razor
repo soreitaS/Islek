@@ -1,0 +1,141 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject ReceiptPendingStore Store
+@inject SalePendingStore Dates
+@using System.Net
+@using System.Text.Json
+@using Microsoft.JSInterop
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Services.ReceiptPendingStore
+
+<UiDialog Title="@(pending is null ? "Yeni mal girişi" : "Mal girişi sonucunu kontrol et")" Description="Ürünler stoğa, KDV dahil toplam tedarikçi borcuna eklenir." Class="receipt-modal" Busy="busy" Closed="Closed">
+    @if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p></div> }
+    @if (loading) { <div class="modal-body"><p role="status">Tedarikçi ve ürünler yükleniyor…</p></div> }
+    else if (pending is { } command)
+    {
+        var payload = command.Payload.Deserialize<ReceiptRequest>(Json)!;
+        <div class="modal-body"><p>Önceki isteğin sonucu henüz doğrulanmadı. Aynı komutu kontrol etmek ikinci mal girişi veya stok hareketi oluşturmaz. Kapatmak bekleyen kaydı silmez.</p>
+            <dl class="details-list"><div><dt>Tedarikçi</dt><dd>@(command.SupplierName ?? "Önceki kayıtta seçilmiş tedarikçi")</dd></div><div><dt>İşlem tarihi</dt><dd>@payload.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Belge / irsaliye no</dt><dd>@(payload.Reference ?? "—")</dd></div></dl>
+            @for (var index = 0; index < payload.Lines.Count; index++)
+            {
+                var row = payload.Lines[index]; var label = command.Labels?.FirstOrDefault(x => x.ProductId == row.ProductId);
+                <article class="receipt-line"><strong>@(label is null ? $"Ürün satırı {index + 1}" : $"{label.Sku} · {label.Name}")</strong><p>@Quantity(row.Quantity) @label?.Unit × @Money(row.UnitPrice) · KDV %@Quantity(row.TaxRate) (@(row.PriceMode == "TaxInclusive" ? "dahil" : "hariç"))</p></article>
+            }
+        </div><footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Kapat</button><button class="button" disabled="@busy" @onclick="Retry">@(busy ? "Kontrol ediliyor…" : "Kaydı kontrol et / tekrar dene")</button></footer>
+    }
+    else if (!ready || review)
+    {
+        <div class="modal-body"><button class="button secondary" @onclick="Initialize">Güncel mal girişi bilgilerini yükle</button><p class="muted small">Tedarikçi ve ürünleri güncel kartlarla yeniden kontrol edin. Girilen alış fiyatları kendiliğinden değiştirilmez.</p></div><footer class="modal-footer"><button class="button secondary" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+    }
+    else if (input.Products.Count == 0 || input.Suppliers.Count == 0)
+    {
+        <div class="modal-body"><p>Mal girişi için tedarikçi türünde cari ve aktif stok ürünü gerekir. Hizmetler stoğa girmez.</p><a class="button secondary" href="/parties">Cariler</a><a class="button secondary" href="/products">Ürünler</a></div><footer class="modal-footer"><button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
+    }
+    else
+    {
+        <EditForm Model="input" OnValidSubmit="Submit"><fieldset class="blazor-form-fields" disabled="@busy"><legend class="sr-only">Mal girişi bilgileri</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+            <div class="field"><label for="receipt-supplier">Tedarikçi</label><InputSelect id="receipt-supplier" @bind-Value="input.SupplierId"><option value="">Tedarikçi seçin</option>@if (input.SupplierId is not null && !input.Suppliers.Any(x => x.Id == input.SupplierId)) { <option value="@input.SupplierId" disabled>Tedarikçi artık kullanılamıyor; yeniden seçin</option> }@foreach (var supplier in input.Suppliers) { <option value="@supplier.Id">@supplier.Code · @supplier.Name</option> }</InputSelect></div>
+            <div class="form-row"><div class="field"><label for="receipt-date">İşlem tarihi</label><InputDate id="receipt-date" @bind-Value="input.OperationDate" min="2000-01-01" max="2100-12-31" /></div><div class="field"><label for="receipt-reference">Belge / irsaliye no (isteğe bağlı)</label><InputText id="receipt-reference" @bind-Value="input.Reference" maxlength="200" /></div></div>
+            @foreach (var line in input.Lines)
+            {
+                <fieldset class="receipt-line" @key="line.Key"><legend>Ürün satırı</legend>
+                    <div class="field"><label for="@($"receipt-product-{line.Key}")">Ürün</label><InputSelect id="@($"receipt-product-{line.Key}")" @bind-Value="line.ProductId" @bind-Value:after="() => ProductChanged(line)"><option value="">Ürün seçin</option>@if (line.ProductId is not null && !input.Products.Any(x => x.Id == line.ProductId)) { <option value="@line.ProductId" disabled>Ürün artık mal girişine uygun değil; yeniden seçin</option> }@foreach (var product in input.Products) { <option value="@product.Id">@product.Sku · @product.Name</option> }</InputSelect></div>
+                    <div class="receipt-line-values"><div class="field"><label for="@($"receipt-qty-{line.Key}")">Miktar</label><SaleNumber id="@($"receipt-qty-{line.Key}")" @bind-Value="line.Quantity" /></div><div class="field"><label for="@($"receipt-price-{line.Key}")">Birim alış fiyatı (₺)</label><SaleNumber id="@($"receipt-price-{line.Key}")" @bind-Value="line.UnitPrice" placeholder="0,00" /></div><div class="field"><label for="@($"receipt-tax-{line.Key}")">KDV (%)</label><SaleNumber id="@($"receipt-tax-{line.Key}")" @bind-Value="line.TaxRate" /></div><div class="field"><label for="@($"receipt-mode-{line.Key}")">Alış fiyatı</label><InputSelect id="@($"receipt-mode-{line.Key}")" @bind-Value="line.PriceMode"><option value="TaxExclusive">KDV hariç</option><option value="TaxInclusive">KDV dahil</option></InputSelect></div></div>
+                    <button class="text-button" type="button" disabled="@(input.Lines.Count == 1)" @onclick="() => input.Lines.Remove(line)">Satırı kaldır</button>
+                </fieldset>
+            }
+            <button class="button secondary compact" type="button" disabled="@(input.Lines.Count >= 100)" @onclick="AddLine"><UiIcon Name="plus" />Satır ekle</button>
+            <p class="muted small">Miktar ve alış fiyatı en fazla dört ondalık olabilir. Kesin tutarlar kayıt sırasında satır bazında hesaplanır. Kesinleşmiş mal girişi değiştirilemez/silinemez.</p>
+            <div class="receipt-preview" role="status">@if (input.Preview is { } preview) { <span>Tedarikçiye eklenecek tahmini borç: <strong>@Money(preview.Total)</strong> · KDV hariç: @Money(preview.Net) · KDV: @Money(preview.Tax)</span> } else { <span>Toplam için geçerli miktar, alış fiyatı ve KDV girin.</span> }</div>
+        </div><footer class="modal-footer"><button class="button secondary" type="button" @onclick="() => Closed.InvokeAsync()">Vazgeç</button><button class="button" type="submit">@(busy ? "Kaydediliyor…" : "Mal girişini kaydet")</button></footer></fieldset></EditForm>
+    }
+</UiDialog>
+@code {
+    [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<ReceiptInfo> Saved { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly ReceiptInput input = new();
+    private PendingReceipt? pending;
+    private Guid user;
+    private string? error;
+    private bool loading, busy, ready, review, disposed;
+    private static string Quantity(decimal value) => value.ToString("#,0.####", CultureInfo.GetCultureInfo("tr-TR"));
+    protected override async Task OnInitializedAsync() { user = Session.User!.UserId; await Initialize(); }
+    private async Task Initialize()
+    {
+        if (loading || busy || disposed) return;
+        loading = true; ready = false; error = null; var ct = lifetime.Token;
+        try
+        {
+            if (!Membership.IsOwner) throw new InvalidOperationException("Mal girişi için işletme sahibi yetkisi gerekir.");
+            pending = await Store.ReadAsync(user, Membership.TenantId);
+            if (pending is not null || disposed) return;
+            var products = await ReadAll<ProductInfo>("products", ct);
+            var suppliers = await ReadAll<PartyInfo>("parties", ct);
+            if (products.Select(x => x.Id).Distinct().Count() != products.Count || suppliers.Select(x => x.Id).Distinct().Count() != suppliers.Count) throw new InvalidOperationException("Kartlar yükleme sırasında değişti. Yeniden yükleyin.");
+            var today = await Dates.TodayAsync();
+            if (disposed) return;
+            input.Products = products.Where(x => x.IsActive && x.Kind == "Stock").ToList();
+            input.Suppliers = suppliers.Where(x => x.IsSupplier && !x.IsGeneralCustomer).ToList();
+            input.OperationDate ??= today; review = false; ready = true;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task<List<T>> ReadAll<T>(string kind, CancellationToken ct)
+    {
+        var all = new List<T>();
+        for (var offset = 0; ; offset += 100)
+        {
+            var batch = await Api.GetAsync<List<T>>($"api/v1/tenants/{Membership.TenantId}/{kind}?offset={offset}&limit=100", ct);
+            all.AddRange(batch); if (batch.Count < 100) return all;
+        }
+    }
+    private void ProductChanged(ReceiptLineInput line) { if (input.Products.FirstOrDefault(x => x.Id == line.ProductId) is { } product) line.TaxRate = product.TaxRate; }
+    private void AddLine() { if (!busy && input.Lines.Count < 100) input.Lines.Add(new()); }
+    private async Task Submit()
+    {
+        if (busy || loading || !ready || review || pending is not null || disposed || !Membership.IsOwner) return;
+        busy = true; error = null;
+        try
+        {
+            var labels = input.Lines.Select(x => input.Products.First(p => p.Id == x.ProductId)).Select(x => new ReceiptPendingLabel(x.Id, x.Sku, x.Name, x.Unit)).ToList();
+            var candidate = new PendingReceipt(Guid.NewGuid(), JsonSerializer.SerializeToElement(input.ToRequest(), Json), input.Suppliers.First(x => x.Id == input.SupplierId).Name, labels);
+            pending = await Store.ReserveAsync(user, Membership.TenantId, candidate);
+            if (pending.Key == candidate.Key) await Post();
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Retry()
+    {
+        if (busy || pending is null || disposed || !Membership.IsOwner) return;
+        busy = true; error = null;
+        try { await Post(); }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Post()
+    {
+        var command = pending!;
+        try
+        {
+            var result = await Api.PostWithKeyAsync<ReceiptInfo>($"api/v1/tenants/{Membership.TenantId}/goods-receipts", command.Payload, command.Key);
+            if (result.Id != command.Key) throw new ApiException(0, "Mal girişi sonucu doğrulanamadı.");
+            await Store.ClearAsync(user, Membership.TenantId, command); pending = null;
+            if (!disposed) await Saved.InvokeAsync(result);
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Message;
+            if (ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound)
+            { await Store.ClearAsync(user, Membership.TenantId, command); pending = null; ready = false; review = true; }
+            else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Mal girişinin sonucu doğrulanamadı. Yeni kayıt oluşturmayın; aynı kaydı kontrol edin.";
+        }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

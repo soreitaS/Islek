@@ -1,0 +1,66 @@
+@implements IDisposable
+@inject ApiClient Api
+@using Microsoft.JSInterop
+
+<UiDialog Title="Satış özetini paylaş" Description="@(sale?.Number ?? "Satış")" Closed="Closed">
+    <SaleShareTools @ref="tools" Caption="@(Caption ?? (sale is null ? "Satış özeti" : sale.Number + " satış özeti"))" Phone="@(sale?.CustomerPhone)" Ready="() => toolsReady = true">
+        <div class="modal-body">
+            @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+            @if (sale is null) { @if (loading) { <p role="status">Satış yükleniyor…</p> } else { <button class="button secondary" @onclick="Load">Yeniden dene</button> } }
+            else
+            {
+                <p>Görseli veya PDF dosyasını hazırlayın; ardından paylaşım menüsünden WhatsApp’ı ve alıcıyı seçin.</p>
+                <div class="heading-actions"><button class="button secondary" data-file-prepare disabled="@(busy || !toolsReady)" @onclick='() => Prepare("png")'>Görseli hazırla</button><button class="button secondary" data-file-prepare disabled="@(busy || !toolsReady)" @onclick='() => Prepare("pdf")'>PDF hazırla</button></div>
+                @if (busy) { <p role="status">Dosya hazırlanıyor…</p> }
+                @if (file is not null)
+                {
+                    <p>Dosya hazır: @file.Filename</p><div class="heading-actions">@if (file.CanShare) { <button class="button" data-share-file>WhatsApp / paylaş</button> }<a class="button secondary" href="@file.Url" download="@file.Filename">@(format == "png" ? "Görseli indir" : "PDF indir")</a></div>
+                    <p>@(file.CanShare ? "Paylaşım menüsünde WhatsApp’ı seçtikten sonra alıcıyı seçip gönderin." : "Bu tarayıcı dosyayı doğrudan paylaşamıyor. Dosyayı indirin, WhatsApp’ı açın ve sohbete ekleyin.")</p>
+                }
+                <p class="muted small">Dosya, hazırlandığı andaki satış bilgilerini içerir. Hatırlatma metninin dosyayla birlikte aktarılması seçtiğiniz uygulamanın desteğine bağlıdır.</p>
+                <a class="text-button" href="@($"/api/v1/tenants/{TenantId}/sales/{SaleId}/summary/print")" target="_blank" rel="noopener noreferrer">Yazdır / PDF olarak kaydet</a>
+            }
+            <p data-share-status role="status" aria-live="polite"></p>
+        </div><footer class="modal-footer"><button class="button secondary" data-whatsapp disabled="@(!toolsReady || sale is null)">WhatsApp’ı aç</button><button class="button" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+    </SaleShareTools>
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid SaleId { get; set; }
+    [Parameter] public string? Caption { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private SaleShareTools? tools;
+    private SaleInfo? sale;
+    private PreparedSaleFile? file;
+    private bool toolsReady, loading, busy, disposed;
+    private string format = "png";
+    private string? error;
+    protected override Task OnInitializedAsync() => Load();
+    private async Task Load()
+    {
+        if (loading || disposed) return;
+        loading = true; error = null;
+        try { sale = await Api.GetAsync<SaleInfo>($"api/v1/tenants/{TenantId}/sales/{SaleId}", lifetime.Token); }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task Prepare(string selected)
+    {
+        if (busy || !toolsReady || tools is null || sale is null || disposed || selected is not ("png" or "pdf")) return;
+        busy = true; file = null; error = null; format = selected;
+        try
+        {
+            await tools.ClearAsync();
+            var mime = selected == "png" ? "image/png" : "application/pdf";
+            var bytes = await Api.DownloadFileAsync($"api/v1/tenants/{TenantId}/sales/{SaleId}/summary/file/{selected}", mime, lifetime.Token);
+            if (!disposed) file = await tools.PrepareAsync(bytes, $"{sale.Number}-satis-ozeti.{selected}", mime);
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (JSException) { error = "Dosya hazırlanamadı. Yeniden deneyin veya Yazdır / PDF seçeneğini kullanın."; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { busy = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

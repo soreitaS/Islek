@@ -1,5 +1,9 @@
 # Satış vadesi ve müşteri alacakları
 
+Blazor genel bakışında geciken/bugün/önümüzdeki yedi gün/vadesiz kartları ilgili liste filtresini açar. **Vade takibi** düğmesi tüm açık satışları gösterir.
+
+Blazor’da `/sales` → **Detay → Vade düzenle** ve **Hatırlatma hazırla** kullanılabilir. Vade gerekçesi/geçmişi, sürüm çakışmasında güncel bilgiyi yükleme ve sonucu belirsiz komutu aynı anahtarla kontrol etme korunur. Peşin satışta vade düzenleme sunulmaz. **Satışlar → Vade takibi** filtreli alacak listesi de Blazor’dadır. Genel bakıştaki vade kartları mevcut arayüzde kalır. Bu taşıma yeni migration gerektirmez.
+
 İşletme sahibi **Satışlar → Yeni satış → Vade tarihi (isteğe bağlı)** alanında ödeme vadesini seçer. Vade satış tarihinden önce veya 31.12.2100 tarihinden sonra olamaz. Boş bırakılırsa satış vadesiz izlenir. Satış başına tek vade kullanılır; kısmi tahsilatlarda kalan tutar aynı vadede kalır.
 
 Vade satışla birlikte kesinleşir; satış detayı ve müşteri özeti/yazdırma görünümünde gösterilir. PNG/PDF ve yeni paylaşım bağlantıları da bu bilgiyi taşır. Önceden oluşturulmuş sabit paylaşım bağlantıları değişmez; vade alanı bulunmayan eski özetler okunmaya devam eder. Sonucu belirsiz satış tekrar gönderilirken vade de aynı işlem anahtarıyla korunur.
@@ -56,7 +60,7 @@ Migration **20261021123455_AddSaleDueDates**, `islek.sales.due_date` nullable da
 
 Domain/PostgreSQL/API testleri tarih sınırları, eski işlem özetiyle uyumlu tekrar, farklı vadede çakışma, eski müşteri özeti uyumu, İstanbul gece yarısı, bugünün ayrı sınıflandırılması, yedinci gün sınırı, kısmi/tam tahsilat/iade/para iadesi, 100 kaydı aşan sayfalama, işletme izolasyonu ve yetkileri doğrular.
 
-Chrome testi geçersiz tarih, kayıp satış yanıtı sonrası vadenin korunması, filtreler, XSS, müşteri özeti, listeden tahsilata geçiş, kapanan satışın çıkması, 105 açık satışın sayfalaması, hata sonrası tekrar ve telefon görünümünü kapsar. Komut: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --receivables-only`. Görseller `.local/ui-artifacts/vade-takibi-*` altındadır.
+Chrome testi geçersiz tarih, kayıp satış yanıtı sonrası vadenin korunması, filtreler, XSS, müşteri özeti, listeden tahsilata geçiş, kapanan satışın çıkması, 105 açık satışın sayfalaması, hata sonrası tekrar ve telefon görünümünü kapsar. Komut: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`. Görseller `.local/ui-artifacts/vade-takibi-*` altındadır.
 
 ## Vade değişikliği API'si ve saklama
 
@@ -72,4 +76,4 @@ Vade kaldırmak için `dueDate: null` açıkça gönderilir; alanın eksik olmas
 
 **20261021181049_AddSaleDueDateChanges** migration'ı `sale_due_date_changes` tablosunu ekler. Kesinleşmiş satıştaki ilk vade ve satış isteğinin özeti değiştirilmez. Güncel vade en büyük `revision` değerli kayıttan okunur; bu kaydın null tarihi açıkça vadesiz anlamına gelir. Tenant/satış/sürüm benzersizliği, işletme bileşik FK'leri, üyelik, tarih/neden kısıtları, EF filtreleri ve zorunlu RLS uygulanır. Runtime yalnız SELECT/INSERT yapabilir. Değişiklikler satış/paylaşım işlemleriyle ortak işletme kilidi altında atomik eklenir; stok, maliyet, borç veya hesap hareketi yazılmaz. Otomatik hatırlatma/gönderim yoktur.
 
-Ek PostgreSQL testleri atama/değiştirme/kaldırma, tüm okuma yüzeyleri ve yeni/eski paylaşım snapshot'ları, eşzamanlı istek, stale/replay/çakışma, geçersiz tarih, CSRF/yetki/RLS, değiştirilemeyen geçmiş ve hata sonrası rollback'i kapsar. Chrome kontrolü: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --due-date-edit-only`; telefon/geçmiş görselleri `.local/ui-artifacts/vade-duzenle-*` altındadır.
+Ek PostgreSQL testleri atama/değiştirme/kaldırma, tüm okuma yüzeyleri ve yeni/eski paylaşım snapshot'ları, eşzamanlı istek, stale/replay/çakışma, geçersiz tarih, CSRF/yetki/RLS, değiştirilemeyen geçmiş ve hata sonrası rollback'i kapsar. Chrome kontrolü: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`; telefon/geçmiş görselleri `.local/ui-artifacts/vade-duzenle-*` altındadır.

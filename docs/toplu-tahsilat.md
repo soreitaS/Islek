@@ -2,7 +2,7 @@
 
 **Cariler → cari detayı → Toplu tahsilat** üzerinden bir müşteriden alınan tek ödemeyi birden fazla satışa ve müşteri devir bakiyesine dağıtabilirsiniz. İşletme sahibi kullanır; kasiyerin kendi satışlarına erişim sınırı korunur. Genel Müşteri ve yalnız tedarikçi kartları bu akışta kullanılmaz.
 
-Blazor arayüzünde de `http://localhost:5289/ui/parties` → **Detay → Toplu tahsilat** yoluyla kullanılabilir. Mevcut API ve ortak bekleyen işlem alanı kullanılır; UI geçişi için yeni migration gerekmez.
+Blazor arayüzünde de `http://localhost:5289/parties` → **Detay → Toplu tahsilat** yoluyla kullanılabilir. Mevcut API ve ortak bekleyen işlem alanı kullanılır; UI geçişi için yeni migration gerekmez.
 
 ## Kullanım
 
@@ -65,7 +65,7 @@ Başarı ilk kayıtta `201`, aynı komut tekrarında `200`; değişmiş/kapalı/
 
 `customer_collections`, `collection_allocations`, satış payları, tek cari hareket, tek hesap hareketi ve outbox kayıtları ortak transaction içinde yazılır. Satış payları ayrı `sale_payments` kayıtlarıdır; bu paylar ayrıca cari/hesap hareketi oluşturmaz. Ana tahsilatın outbox olayı `CustomerCollectionReceived.v1`, satış paylarının olayları `SalePaymentReceived.v1` olarak saklanır. Bu ayrım ekstre/hesapta çift sayımı önler. Tenant filtresi, FORCE RLS, yalnız SELECT/INSERT izinleri ve değiştirilemez belge koruması uygulanır.
 
-Migration: `AddCustomerCollections`. `python3 scripts/dev-db.py migrate` ardından API yeniden başlatılır. Test: `python3 scripts/dev-db.py test`; arayüz: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --collections-only`.
+Migration: `AddCustomerCollections`. `python3 scripts/dev-db.py migrate` ardından API yeniden başlatılır. Test: `python3 scripts/dev-db.py test`; arayüz: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`.
 
 Bu adımla cari devir ve toplu tahsilat paketi tamamlandı. Geliştirme sırasındaki sonraki paket **müşteriye son satış fiyatını gösterme ve geçmiş satıştan yeni sepet oluşturma**, ardından fiyat kontrolü/önerisidir.
 

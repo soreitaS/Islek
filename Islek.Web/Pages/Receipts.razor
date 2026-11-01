@@ -1,0 +1,11 @@
+@page "/receipts"
+@inject WorkspaceSession Session
+<PageTitle>Mal girişleri · İşlek</PageTitle>
+<WorkspaceGate>
+    @if (Session.Tenant is { } membership)
+    {
+        @if (membership.IsOwner) { <ReceiptCatalog @key="membership.TenantId" Membership="membership" SelectedReceipt="Id" /> }
+        else { <p class="read-only-note">Mal girişlerine erişmek için işletme sahibi yetkisi gerekir.</p> }
+    }
+</WorkspaceGate>
+@code { [SupplyParameterFromQuery] public Guid? Id { get; set; } }

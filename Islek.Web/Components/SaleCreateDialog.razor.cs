@@ -24,7 +24,7 @@ public partial class SaleCreateDialog
     private async Task<bool> LoadDraft(CancellationToken ct)
     {
         if (draftToken is not null && draftModule is not null) { await draftModule.InvokeVoidAsync("detach", draftToken); draftToken = null; }
-        draftModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "/ui/js/sale-drafts.js");
+        draftModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "/js/sale-drafts.js");
         var choice = await draftModule.InvokeAsync<SaleDraftChoice>("choose", userId, TenantId, DraftId ?? draftDocument?.Id, Fresh && draftDocument is null);
         draftDocument = choice.Draft; restored = choice.Restored; draftTitle = choice.Draft.Title;
         if (restored)

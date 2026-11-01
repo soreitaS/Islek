@@ -38,7 +38,7 @@ def run(page, base, tenant, artifacts):
             dialog.get_by_label('Müşteri', exact=True).select_option(customer_id)
         except Exception:
             print('Satış formu tanısı:', dialog.inner_text(), flush=True)
-            print('Taslak modülü:', page.evaluate("""async args => { try { const m=await import('/ui/js/sale-drafts.js'); return m.choose(args.user,args.tenant,null,false); } catch(e){return String(e.stack);} }""", {'user': user, 'tenant': tenant}), flush=True)
+            print('Taslak modülü:', page.evaluate("""async args => { try { const m=await import('/js/sale-drafts.js'); return m.choose(args.user,args.tenant,null,false); } catch(e){return String(e.stack);} }""", {'user': user, 'tenant': tenant}), flush=True)
             page.screenshot(path=str(artifacts / 'blazor-sale-failure.png'), full_page=True)
             raise
 
@@ -60,7 +60,7 @@ def run(page, base, tenant, artifacts):
         expect(dialog).to_have_count(0)
 
     page.get_by_role('button', name='Satışlar', exact=True).click()
-    expect(page).to_have_url(base + '/ui/sales')
+    expect(page).to_have_url(base + '/sales')
     expect(page.get_by_role('heading', name='Satışlar', exact=True)).to_be_visible()
     assert len(sales()) == 100  # Existing fixtures already exceed the legacy endpoint's limit.
     open_form()
@@ -207,7 +207,7 @@ def run(page, base, tenant, artifacts):
     dialog.get_by_role('button', name='Vazgeç', exact=True).click()
     page.set_viewport_size({'width': 1440, 'height': 1000})
     # Deep-link navigation is also used by collection allocation details.
-    page.evaluate("""url => { const a = document.createElement('a'); a.href=url; a.textContent='Satış bağlantısı'; document.body.appendChild(a); a.click(); a.remove(); }""", base + '/ui/sales?id=' + credit['id'])
+    page.evaluate("""url => { const a = document.createElement('a'); a.href=url; a.textContent='Satış bağlantısı'; document.body.appendChild(a); a.click(); a.remove(); }""", base + '/sales?id=' + credit['id'])
     expect(dialog.get_by_role('heading', name=credit['number'], exact=True)).to_be_visible()
     close()
     page.get_by_role('button', name='Ürünler', exact=True).click()
@@ -221,18 +221,27 @@ def cashier(owner, staff, base, tenant, member, fixture):
     assert staff.request.get(root + '/products/by-barcode?barcode=0000123').status == 403
     expect(staff.get_by_role('button', name='Satışlar', exact=True)).to_have_count(0)
 
-    def permissions(collect, credit):
+    def permissions(collect, credit, returns=False, refunds=False):
         current = next(x for x in owner.request.get(root + '/memberships').json() if x['id'] == member['id'])
         csrf = owner.request.get(base + '/api/v1/auth/csrf').json()['requestToken']
         response = owner.request.put(root + f'/memberships/{member["id"]}/sales-permissions', headers={'X-CSRF-TOKEN': csrf}, data={
-            'role': 'Cashier', 'canCollectPayments': collect, 'canSellOnCredit': credit, 'canReturnSales': False,
-            'canRefundSales': False, 'canChangeSalePrices': False, 'maxDiscountPercent': 10, 'version': current['version'], 'reason': 'Blazor kasiyer testi'})
+            'role': 'Cashier', 'canCollectPayments': collect, 'canSellOnCredit': credit, 'canReturnSales': returns,
+            'canRefundSales': refunds, 'canChangeSalePrices': False, 'maxDiscountPercent': 10, 'version': current['version'], 'reason': 'Blazor kasiyer testi'})
         assert response.ok, response.text()
         staff.get_by_role('button', name='İşletmelerim', exact=True).click()
         staff.get_by_role('button', name=re.compile(r'İşletmeyi aç\s*:\s*Blazor Birinci İşletme')).click()
         staff.get_by_role('button', name='Satışlar', exact=True).click()
 
     permissions(False, True)
+    staff.get_by_role('button',name='Genel bakış',exact=True).click()
+    expect(staff.get_by_role('heading',name=re.compile('Merhaba,'))).to_be_visible()
+    for label in ['Satış raporu','Dönem özeti','Vade takibi']:
+        expect(staff.get_by_role('button',name=label,exact=True)).to_have_count(0)
+    assert staff.request.get(root+'/reports/sales').status==403
+    staff.get_by_role('button',name='Yeni satış',exact=True).click()
+    expect(dialog.get_by_label('Müşteri',exact=True)).to_be_visible()
+    dialog.get_by_role('button',name='Pencereyi kapat',exact=True).click()
+    staff.get_by_role('button',name='Satışlar',exact=True).click()
     expect(staff.get_by_role('heading', name='Satış bulunamadı.', exact=True)).to_be_visible()
     staff.get_by_role('button', name='Yeni satış', exact=True).click()
     dialog.get_by_label('Müşteri', exact=True).select_option(fixture['customer'])
@@ -254,8 +263,29 @@ def cashier(owner, staff, base, tenant, member, fixture):
     expect(dialog.get_by_role('region', name='Satış satırları')).to_be_visible()
     own = staff.request.get(root + '/sales').json()
     assert len(own) == 1 and own[0]['totalAmount'] == 9
+    expect(dialog.get_by_role('button', name='Tahsilat al', exact=True)).to_have_count(0)
+    expect(dialog.get_by_role('button', name='Ürün iadesi', exact=True)).to_have_count(0)
+    expect(dialog.get_by_role('button', name='Para iadesi yap', exact=True)).to_have_count(0)
     assert staff.request.get(root + f'/sales/{fixture["ownerSale"]}').status == 404
-    dialog.get_by_role('button', name='Tamam', exact=True).click()
+    assert staff.request.get(root + f'/sales/{fixture["ownerSale"]}/repeat-template').status == 404
+    assert staff.request.get(root + '/sales/receivables').status == 403
+    expect(staff.get_by_role('button', name='Vade takibi', exact=True)).to_have_count(0)
+    for endpoint in ['due-date', 'shares', 'reminder']:
+        assert staff.request.get(root + f'/sales/{own[0]["id"]}/{endpoint}').status == 403
+    for label in ['Vade düzenle', 'Paylaşım bağlantıları', 'Hatırlatma hazırla']:
+        expect(dialog.get_by_role('button', name=label, exact=True)).to_have_count(0)
+    dialog.get_by_role('button', name='Görsel / PDF paylaş', exact=True).click()
+    expect(dialog.get_by_role('button', name='PDF hazırla', exact=True)).to_be_visible()
+    dialog.get_by_role('button', name='Pencereyi kapat', exact=True).click()
+    expect(dialog.get_by_role('heading', name=own[0]['number'], exact=True)).to_be_visible()
+    dialog.get_by_role('button', name='Bu satıştan yeni sepet', exact=True).click()
+    expect(dialog.get_by_label('Satır iskontosu', exact=True)).to_have_value('None')
+    expect(dialog.get_by_label('Birim satış fiyatı (₺)', exact=True)).to_have_value(re.compile(r'^10(?:[.,]0+)?$'))
+    own_memory = dialog.locator('[data-price-memory]')
+    expect(own_memory).to_contain_text('Kendi satışların')
+    expect(own_memory).to_contain_text(own[0]['number'])
+    expect(own_memory.get_by_role('button', name='İskonto sonrası son fiyatı kullan', exact=True)).to_be_disabled()
+    dialog.get_by_role('button', name='Vazgeç', exact=True).click()
     permissions(True, False)
     staff.get_by_role('button', name='Yeni satış', exact=True).click()
     dialog.get_by_label('Müşteri', exact=True).select_option('general')
@@ -267,4 +297,62 @@ def cashier(owner, staff, base, tenant, member, fixture):
     expect(dialog.get_by_role('region', name='Satış satırları')).to_be_visible()
     assert len(staff.request.get(root + '/sales').json()) == 2
     dialog.get_by_role('button', name='Tamam', exact=True).click()
+    # Authorized cashier can collect/return/refund own sales; owner records remain invisible.
+    permissions(True, False, True, True)
+    staff.get_by_role('button', name=own[0]['number'] + ' ayrıntıları', exact=True).click()
+    dialog.get_by_role('button', name='Tahsilat al', exact=True).click()
+    dialog.get_by_label('Tahsilat hesabı', exact=True).select_option(fixture['account'])
+    dialog.get_by_role('button', name='Tahsilatı kaydet', exact=True).click()
+    expect(dialog.get_by_role('heading', name=own[0]['number'], exact=True)).to_be_visible()
+    dialog.get_by_role('button', name='Ürün iadesi', exact=True).click()
+    dialog.get_by_label(re.compile('SALE-SERVICE.*Satır 1')).fill('1')
+    dialog.get_by_label('İade nedeni', exact=True).fill('Kasiyer iadesi')
+    dialog.get_by_role('button', name='İadeyi kaydet', exact=True).click()
+    expect(dialog.get_by_role('heading', name=own[0]['number'], exact=True)).to_be_visible()
+    dialog.get_by_role('button', name='Para iadesi yap', exact=True).click()
+    dialog.get_by_label('Ödeme hesabı', exact=True).select_option(fixture['account'])
+    dialog.get_by_role('button', name='Para iadesini kaydet', exact=True).click()
+    expect(dialog.get_by_role('heading', name=own[0]['number'], exact=True)).to_be_visible()
+    settled = staff.request.get(root + f'/sales/{own[0]["id"]}').json()
+    assert settled['netPaidAmount'] == 0 and settled['refundDueAmount'] == 0
+    for kind in ['payments', 'returns', 'refunds']:
+        assert staff.request.get(root + f'/sales/{fixture["ownerSale"]}/{kind}').status == 404
+    dialog.get_by_role('button', name='Tamam', exact=True).click()
     staff.get_by_role('button', name='Cariler', exact=True).click()
+    assert staff.request.get(root+'/goods-receipts').status==403
+    protected_payment=root+f'/goods-receipts/{uuid.uuid4()}/payments'
+    assert staff.request.get(protected_payment).status==403
+    supplier_csrf=staff.request.get(base+'/api/v1/auth/csrf').json()['requestToken']
+    assert staff.request.post(protected_payment,data={'amount':1,'method':'Cash','operationDate':date.today().isoformat(),'accountId':fixture['account']},headers={'X-CSRF-TOKEN':supplier_csrf,'Idempotency-Key':str(uuid.uuid4())}).status==403
+    protected_return=root+f'/goods-receipts/{uuid.uuid4()}/returns'
+    assert staff.request.get(protected_return).status==403
+    assert staff.request.post(protected_return,data={'operationDate':date.today().isoformat(),'reason':'Yetki testi','lines':[{'receiptLineId':str(uuid.uuid4()),'quantity':1}]},headers={'X-CSRF-TOKEN':supplier_csrf,'Idempotency-Key':str(uuid.uuid4())}).status==403
+    protected_refund=root+f'/goods-receipts/{uuid.uuid4()}/refunds'
+    assert staff.request.get(protected_refund).status==403
+    assert staff.request.post(protected_refund,data={'amount':1,'method':'Cash','operationDate':date.today().isoformat(),'accountId':fixture['account']},headers={'X-CSRF-TOKEN':supplier_csrf,'Idempotency-Key':str(uuid.uuid4())}).status==403
+    protected_accounts=root+'/financial-accounts'
+    assert staff.request.get(protected_accounts).status==403
+    assert staff.request.post(protected_accounts,data={'code':'DENIED','name':'Denied','kind':'Cash','openingDate':date.today().isoformat(),'openingBalance':0},headers={'X-CSRF-TOKEN':supplier_csrf,'Idempotency-Key':str(uuid.uuid4())}).status==403
+    assert staff.request.post(root+'/account-transfers',data={'sourceAccountId':str(uuid.uuid4()),'targetAccountId':str(uuid.uuid4()),'amount':1,'operationDate':date.today().isoformat()},headers={'X-CSRF-TOKEN':supplier_csrf,'Idempotency-Key':str(uuid.uuid4())}).status==403
+    assert staff.request.get(root+'/pos-commission-expenses').status==403
+    denied_count=protected_accounts+f'/{fixture["account"]}/cash-counts'
+    assert staff.request.get(denied_count).status==403
+    assert staff.request.get(denied_count+'/preview?date='+date.today().isoformat()).status==403
+    assert staff.request.post(denied_count,data={'operationDate':date.today().isoformat(),'countedAmount':0,'reason':None,'movementRevision':'A'*64,'expectedCountRevision':0},headers={'X-CSRF-TOKEN':supplier_csrf,'Idempotency-Key':str(uuid.uuid4())}).status==403
+    protected_expenses=root+'/business-expenses'
+    assert staff.request.get(protected_expenses).status==403
+    assert staff.request.get(protected_expenses+'/'+str(uuid.uuid4())).status==403
+    assert staff.request.post(protected_expenses,data={'accountId':fixture['account'],'category':'Other','amount':1,'operationDate':date.today().isoformat(),'description':'Yetki testi'},headers={'X-CSRF-TOKEN':supplier_csrf,'Idempotency-Key':str(uuid.uuid4())}).status==403
+    assert staff.request.get(root+'/reports/profitability').status==403
+    expect(staff.get_by_role('button',name='Giderler',exact=True)).to_have_count(0)
+    staff.evaluate("()=>{const a=document.createElement('a');a.href='/expenses';document.body.append(a);a.click();a.remove();}")
+    expect(staff.get_by_text('Giderlere erişmek için işletme sahibi yetkisi gerekir.',exact=True)).to_be_visible()
+    staff.get_by_role('button',name='Cariler',exact=True).click()
+    expect(staff.get_by_role('button',name='Kasa ve banka',exact=True)).to_have_count(0)
+    staff.evaluate("()=>{const a=document.createElement('a');a.href='/accounts';document.body.append(a);a.click();a.remove();}")
+    expect(staff.get_by_text('Kasa ve banka yönetimine erişmek için işletme sahibi yetkisi gerekir.',exact=True)).to_be_visible()
+    staff.get_by_role('button',name='Cariler',exact=True).click()
+    expect(staff.get_by_role('button',name='Mal girişleri',exact=True)).to_have_count(0)
+    staff.evaluate('''()=>{const a=document.createElement('a');a.href='/receipts';document.body.append(a);a.click();a.remove();}''')
+    expect(staff.get_by_text('Mal girişlerine erişmek için işletme sahibi yetkisi gerekir.',exact=True)).to_be_visible()
+    staff.get_by_role('button',name='Cariler',exact=True).click()

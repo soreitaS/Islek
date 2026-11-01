@@ -49,6 +49,6 @@ Yeni tablo/migration gerekmez; mevcut tahsilat ve hesap tabloları kullanılır.
 ## Doğrulama
 
 - `python3 scripts/dev-db.py test --filter MixedCheckoutTests`: üç hesaplı iskonto sonrası satış, hatalı toplam/limitler, yanlış/yabancı hesap, ikinci ödeme/outbox hatasında rollback, eşzamanlı güvenli tekrar, kuruş yuvarlaması, tam iade/para iadesi ve yetkiler.
-- `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --mixed-checkout-only`: telefon/masaüstü, eksik/fazla tutar, kalan tutarı doldurma, kayıp yanıt ve yeniden yükleme, çoklu tahsilat detayı, yuvarlama ve veresiye akışına dönüş.
+- `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`: telefon/masaüstü, eksik/fazla tutar, kalan tutarı doldurma, kayıp yanıt ve yeniden yükleme, çoklu tahsilat detayı, yuvarlama ve veresiye akışına dönüş.
 
 [Sepet taslağı ve bekletme](sepet-taslagi.md): kaydedilmemiş sepet bu tarayıcıda saklanır, geri açılırken güncel fiyat/stok kontrol edilir ve onaydan sonra mevcut satış akışıyla kaydedilir.

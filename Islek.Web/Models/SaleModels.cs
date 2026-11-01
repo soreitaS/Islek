@@ -23,6 +23,7 @@ public sealed record PendingSale(Guid Key, SaleRequest Payload, string? Customer
 public sealed record SalePreview(decimal Net, decimal Tax, decimal Total, decimal Discount);
 public sealed class SaleLineInput
 {
+    public int PriceMemoryRevision { get; set; }
     public Dictionary<string, string>? DraftValues { get; init; }
     public string? DraftCatalog { get; set; }
     public Guid Key { get; } = Guid.NewGuid();

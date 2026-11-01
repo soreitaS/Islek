@@ -1,0 +1,63 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject SalePendingStore Dates
+@using Microsoft.JSInterop
+@using static Islek.Web.Components.SaleDetails
+<UiDialog Title="Dönemsel kârlılık özeti" Description="Brüt kâr + alış iadesi farkı − giderler" Class="statement-modal" Closed="Closed">
+<div class="modal-body">
+    <form class="statement-filter" @onsubmit="Filter" @onsubmit:preventDefault><div class="field"><label for="profitability-from">Başlangıç tarihi</label><input id="profitability-from" type="date" @bind="from" min="2000-01-01" max="2100-12-31" disabled="@loading" /></div><div class="field"><label for="profitability-to">Bitiş tarihi</label><input id="profitability-to" type="date" @bind="to" min="2000-01-01" max="2100-12-31" disabled="@loading" /></div><button class="button" disabled="@loading">Göster</button><button class="text-button" type="button" disabled="@loading" @onclick="Clear">Tüm tarihler</button></form>
+    <div class="read-only-note"><UiIcon Name="receipt" /><span>Mevcut kayıtlara dayalı işletme özeti. Satış ve iadeler işlem tarihine, işletme giderleri ödeme tarihine, POS kesintileri aktarım tarihine göre alınır. Satışlar KDV hariçtir; gider ve komisyon tutarlarının KDV’si ayrıştırılmamıştır. Vergi sonrası net kâr hesabı içermez.</span></div>
+    @if (loading) { <p role="status">Dönem özeti hazırlanıyor…</p> }
+    else if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="Load">Yeniden dene</button> }
+    else if (data is { } item)
+    {
+        var s = item.Sales;
+        var cards = new (string Label, decimal Value)[] { ("Net iskonto (KDV hariç)", s.NetDiscountAmount), ("Net satış (KDV hariç)", s.NetSales), ("Net satış maliyeti", s.NetCost), ("Brüt kâr", s.GrossProfit), ("İşletme giderleri", item.BusinessExpenseAmount), ("POS komisyonları", item.PosCommissionAmount), ("Toplam gider", item.TotalExpenses), ("Alış iadesi maliyet farkı", item.PurchaseReturnAdjustment) };
+        <div class="report-totals profitability-totals">@foreach (var card in cards) { <div><span>@card.Label</span><strong>@Money(card.Value)</strong></div> }</div>
+        <div class="@(item.Status == "Loss" ? "period-result period-loss" : item.Status == "Profit" ? "period-result period-profit" : "period-result")" role="region" aria-label="Dönem sonucu"><span>Dönem sonucu (kayıtlara göre)</span><strong>@Money(item.PeriodResult)</strong><p>@(item.Status switch { "Profit" => "Pozitif dönem sonucu", "Loss" => "Negatif dönem sonucu", _ => "Başa baş" })</p><small>Brüt kâr @Money(s.GrossProfit) + alış iadesi farkı @Money(item.PurchaseReturnAdjustment) − işletme gideri @Money(item.BusinessExpenseAmount) − POS komisyonu @Money(item.PosCommissionAmount)</small></div>
+        <p class="muted small">Dönem sonucu / net satış: @(item.PeriodResultMarginPercent is { } margin ? "%" + margin.ToString("0.##", CultureInfo.GetCultureInfo("tr-TR")) : "—"). Net satış sıfır veya negatifse oran hesaplanmaz.</p>
+        <p class="muted small">KDV hariç satış: @Money(s.SalesNetAmount) · KDV hariç iade: @Money(s.ReturnsNetAmount) · Satış maliyeti: @Money(s.SalesCost) · İadeyle geri alınan maliyet: @Money(s.ReturnsCost).</p>
+        <h3>İşletme giderlerinin dağılımı</h3>
+        @if (item.ExpenseCategories.Count == 0) { <p>Bu dönemde işletme gideri yok.</p> }
+        else { <div class="table-wrap" tabindex="0" role="region" aria-label="Gider kategorileri"><table class="data-table profitability-categories"><thead><tr><th>Kategori</th><th>Kayıt</th><th class="align-right">Tutar</th></tr></thead><tbody>@foreach (var row in item.ExpenseCategories) { <tr @key="row.Category"><td>@ExpenseText.Category(row.Category)</td><td>@row.Count</td><td class="price-cell">@Money(row.Amount)</td></tr> }</tbody></table></div> }
+        <p class="muted small">@item.BusinessExpenseCount işletme gideri · @item.PosCommissionCount POS komisyon kaydı. Toplamlar bütün dönem kayıtlarını kapsar.</p>
+    }
+    <p class="muted small">Tahsilat, müşteri para iadesi, tedarikçi ödemesi, hesap açılışı ve komisyonsuz transfer ayrıca gelir/gider sayılmaz. Hizmetlerin kayıtlı satış maliyeti sıfırdır. Alış iadesi maliyet farkı, KDV hariç iade tutarı ile stoktan çıkan ortalama maliyet arasındaki farktır; iade tarihinde hesaba katılır. Önceki dönem satışına ait iade bu dönemin sonucunu negatif yapabilir.</p>
+</div><footer class="modal-footer"><button class="button" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private ProfitabilityInfo? data;
+    private DateOnly? from, to, appliedFrom, appliedTo;
+    private bool loading, disposed;
+    private string? error;
+    protected override async Task OnInitializedAsync()
+    {
+        try { var today = await Dates.TodayAsync(); if (disposed) return; from = appliedFrom = new(today.Year, today.Month, 1); to = appliedTo = today; }
+        catch (JSException) { error = "Güncel tarih okunamadı. Tarih filtresini kontrol edin."; return; }
+        await Load();
+    }
+    private async Task Filter()
+    {
+        if (loading || disposed) return;
+        if (from > to || from.HasValue && !FinanceText.Date(from) || to.HasValue && !FinanceText.Date(to)) { error = "Geçerli tarih aralığı girin."; return; }
+        appliedFrom = from; appliedTo = to; await Load();
+    }
+    private async Task Clear() { if (loading || disposed) return; from = to = appliedFrom = appliedTo = null; await Load(); }
+    private async Task Load()
+    {
+        if (loading || disposed) return;
+        loading = true; error = null;
+        try
+        {
+            var query = new List<string>(); if (appliedFrom is { } f) query.Add($"from={f:yyyy-MM-dd}"); if (appliedTo is { } t) query.Add($"to={t:yyyy-MM-dd}");
+            var result = await Api.GetAsync<ProfitabilityInfo>($"api/v1/tenants/{TenantId}/reports/profitability?{string.Join("&", query)}", lifetime.Token); if (!disposed) data = result;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

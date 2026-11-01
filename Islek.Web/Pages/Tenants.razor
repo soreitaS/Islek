@@ -5,7 +5,7 @@
 <PageTitle>İşletmelerim · İşlek</PageTitle>
 @if (Session.User is not { } user)
 {
-    <main id="main-content" class="chooser-main"><h1>Giriş gerekli</h1><p>İşletmelerinizi görmek için <a href="/ui/login">giriş yapın</a>.</p></main>
+    <main id="main-content" class="chooser-main"><h1>Giriş gerekli</h1><p>İşletmelerinizi görmek için <a href="/login">giriş yapın</a>.</p></main>
 }
 else
 {
@@ -33,7 +33,7 @@ else
     </div>
     @if (showProfile)
     {
-        <UiDialog Title="Hesabım" Description="Kullanıcı bilgilerin" Closed="() => showProfile = false"><div class="modal-body"><dl class="details-list"><div><dt>Ad soyad</dt><dd>@user.DisplayName</dd></div><div><dt>E-posta</dt><dd>@user.Email</dd></div></dl><div class="profile-code"><label>Kullanıcı kodun</label><code>@user.UserId</code><p>İşletme sahibinin seni ekibine ekleyebilmesi için bu kodu paylaşabilirsin.</p></div></div><footer class="modal-footer"><button class="button" @onclick="() => showProfile = false">Tamam</button></footer></UiDialog>
+        <UserProfileDialog User="user" Closed="() => showProfile = false" />
     }
 }
 
@@ -42,15 +42,15 @@ else
     private bool busy, showNew, showProfile;
     private string? error;
     protected override async Task OnInitializedAsync() { if (Session.User is not null) await Refresh(); }
-    private async Task Logout() => await Run(async () => { await Session.LogoutAsync(); Navigation.NavigateTo("/ui/login"); });
+    private async Task Logout() => await Run(async () => { await Session.LogoutAsync(); Navigation.NavigateTo("/login"); });
     private static string RoleName(string role) => role switch { "Owner" => "İşletme sahibi", "Cashier" => "Kasiyer", "Employee" => "Çalışan", _ => role };
     private async Task Refresh() => await Run(Session.RefreshMembershipsAsync);
-    private async Task Select(Guid id) => await Run(async () => { await Session.SelectAsync(id); Navigation.NavigateTo("/ui/products"); });
+    private async Task Select(Guid id) => await Run(async () => { await Session.SelectAsync(id); Navigation.NavigateTo("/products"); });
     private async Task Create() => await Run(async () =>
     {
         var membership = await Api.PostAsync<MembershipInfo>("api/v1/tenants", new { name = input.Name.Trim() });
         await Session.SelectAsync(membership.TenantId);
-        Navigation.NavigateTo("/ui/products");
+        Navigation.NavigateTo("/products");
     });
     private async Task Run(Func<Task> action)
     {

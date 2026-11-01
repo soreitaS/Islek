@@ -27,13 +27,7 @@ export async function downloadCsv(fileName, stream) {
     try { link.click(); }
     finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
 }
-export function openLegacy(page, userId, tenantId) {
-    // Navigation preference only. The API still validates active membership.
-    try { sessionStorage.setItem(`islek.tenant.${userId}`, tenantId); } catch { }
-    location.assign(`/#${page}`);
-}
-
-export async function completeLegacySaleDraft(userId, tenantId, draftId) {
+export async function completeSaleDraft(userId, tenantId, draftId) {
     const { DraftStore } = await import('/assets/sale-drafts.js');
     const store = new DraftStore(userId, tenantId);
     await store.complete(draftId);
@@ -41,3 +35,7 @@ export async function completeLegacySaleDraft(userId, tenantId, draftId) {
     const raw = sessionStorage.getItem(backupKey);
     if (raw && JSON.parse(raw)?.id === draftId) sessionStorage.removeItem(backupKey);
 }
+
+export async function copyUserCode(value) { await navigator.clipboard.writeText(value); }
+
+export function readTenantPreference(userId) { return sessionStorage.getItem(`islek.tenant.${userId}`); }

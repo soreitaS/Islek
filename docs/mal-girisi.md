@@ -1,5 +1,7 @@
 # Mal girişi
 
+Blazor’da `http://localhost:5289/receipts` → **Mal girişleri → Mal girişi** kullanılabilir. Liste, arama, çok satırlı form, belge detayı ve mevcut ödeme/iade geçmişleri taşındı. Menü ve URL işletme sahibine açıktır. Ürün/tedarikçi seçenekleri tüm sayfalardan yüklenir; alış fiyatı elle girilir. Kayıp yanıtta **Mal girişi sonucunu kontrol et** aynı işlem anahtarıyla devam eder. Bu taşıma yeni migration gerektirmez. Tedarikçi ödeme, alış iadesi ve tedarikçiden para iadesi formları da Blazor’dadır; alış işlemleri için eski arayüze geçiş gerekmez.
+
 İşletme sahibi tedarikçiden aldığı stok ürünlerini çok satırlı kaydedebilir. Stok artışı, KDV dahil tedarikçi borcu ve olay kaydı tek PostgreSQL transaction’ında oluşur. Çalışan stok miktarını görebilir; alış fiyatına, mal girişlerine ve tedarikçi borcuna erişemez.
 
 ## Arayüzden deneme

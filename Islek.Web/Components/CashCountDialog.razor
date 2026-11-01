@@ -1,0 +1,135 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject FinancePendingStore Store
+@inject SalePendingStore Dates
+@using Microsoft.JSInterop
+@using System.Net
+@using System.Text.Json
+@using static Islek.Web.Services.FinancePendingStore
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Components.SaleDueDateDialog
+
+<UiDialog Title="@(pending is null ? "Gün sonu kasa sayımı" : "Kasa sayımı sonucunu kontrol et")" Description="@(pending?.AccountCode ?? (account is null ? "Nakit kasa" : $"{account.Code} · {account.Name}"))" Busy="busy" Closed="Closed">
+    @if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p></div> }
+    @if (loading) { <div class="modal-body"><p role="status">Kasa özeti yükleniyor…</p></div> }
+    else if (pending is { } command)
+    {
+        var body = command.Payload.Deserialize<CashCountBody>(Json)!;
+        <div class="modal-body"><p>Önceki isteğin sonucu henüz doğrulanmadı. Aynı isteği kontrol etmek ikinci sayım oluşturmaz. Kapatmak bekleyen kaydı silmez.</p><dl class="details-list"><div><dt>Sayım tarihi</dt><dd>@body.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Sayılan nakit</dt><dd>@Money(body.CountedAmount)</dd></div><div><dt>Açıklama</dt><dd>@(body.Reason ?? "—")</dd></div></dl></div><footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Kapat</button><button class="button" disabled="@busy" @onclick="Retry">@(busy ? "Kontrol ediliyor…" : "Kaydı kontrol et / tekrar dene")</button></footer>
+    }
+    else if (preview is null || review)
+    {
+        <div class="modal-body"><p>Sayım öncesinde güncel hareketleri ve son sayımı yeniden kontrol edin.</p><button class="button secondary" @onclick="() => Load(0)">Güncel sayım bilgilerini yükle</button></div><footer class="modal-footer"><button class="button secondary" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+    }
+    else if (input is not null && history is not null)
+    {
+        var p = preview;
+        <div class="modal-body">
+            <form class="list-toolbar" @onsubmit="Filter" @onsubmit:preventDefault><div class="field"><label for="cash-count-date">Sayım tarihi</label><input id="cash-count-date" type="date" @bind="date" min="@(account?.OpeningDate.ToString("yyyy-MM-dd") ?? "2000-01-01")" max="@p.Today.ToString("yyyy-MM-dd")" disabled="@busy" required /></div><button class="button secondary" disabled="@busy">Günü göster</button></form>
+            <p class="muted small">Seçilen tarihin gün sonu bakiyesi, şu ana kadar kaydedilen hareketlerden hesaplanır. Sayım bakiyeyi değiştirmez ve yeni işlem girişini kapatmaz.</p>
+            <dl class="details-list"><div><dt>Gün başı bakiye</dt><dd>@Money(p.OpeningBalance)</dd></div><div><dt>Günlük nakit girişi</dt><dd>@Money(p.Inflow)</dd></div><div><dt>Günlük nakit çıkışı</dt><dd>@Money(p.Outflow)</dd></div><div><dt>Beklenen nakit</dt><dd><strong>@Money(p.ExpectedAmount)</strong></dd></div></dl>
+            @if (p.LatestCount is { } last)
+            {
+                <section class="receipt-line"><h3>Son sayım · @last.Revision. kayıt</h3><p>Sayılan: @Money(last.CountedAmount) · Fark: @Money(last.Difference)</p><p>@last.CreatedByName · @Timestamp(last.RecordedAt) · Türkiye saati</p>@if (last.Reason is not null) { <p>@last.Reason</p> }<p role="status">@(p.NeedsReview ? "Sayım sonrası bu tarihe etki eden hareketler eklendi. Yeniden sayım ve kontrol gerekiyor." : "Sayım sonrası ilgili hareketler değişmedi.")</p></section>
+            }
+            else { <p>Bu tarih için henüz sayım yapılmadı.</p> }
+            <h3>Kullanıcı bazında nakit hareketleri</h3><div class="cash-activity">@foreach (var row in p.Activity) { <article><strong>@row.Name</strong><span>Giriş: @Money(row.Inflow) · Çıkış: @Money(row.Outflow)</span></article> }@if (p.Activity.Count == 0) { <p>Bu tarihte nakit hareketi yok.</p> }</div>
+            <p class="muted small">Hareketi kaydeden kullanıcı esas alınır. Açılış bakiyesi açıldığı gün girişe dahildir; veresiye satış, kart ve banka işlemleri bu nakit özetine girmez.</p>
+        </div>
+        <EditForm Model="input" OnValidSubmit="Submit" @key="input"><fieldset class="blazor-form-fields" disabled="@(busy || date != p.Date)"><legend class="sr-only">Kasa sayımı bilgileri</legend><div class="modal-body"><DataAnnotationsValidator /><ValidationSummary />
+            <div class="field"><label for="counted-cash">Sayılan nakit (₺)</label><SaleNumber id="counted-cash" @bind-Value="input.CountedAmount" /></div>
+            <p class="receipt-preview" role="status">@if (FinanceText.Money(input.CountedAmount) && input.CountedAmount >= 0) { <span>Kasa farkı: @Money(input.CountedAmount!.Value - p.ExpectedAmount)</span> } else { <span>Sayılan nakdi girin.</span> }</p>
+            <div class="field"><label for="cash-count-reason">Sayım açıklaması</label><InputTextArea id="cash-count-reason" @bind-Value="input.Reason" maxlength="500" placeholder="Fark varsa nedenini açıklayın" /></div>
+            <p class="muted small">Fark, gelir veya gider olarak otomatik yazılmaz. Önce eksik/hatalı hareketi araştırın. Yeniden sayım önceki kaydı silmez.</p>
+        </div><footer class="modal-footer"><button class="button secondary" type="button" @onclick="() => Closed.InvokeAsync()">Vazgeç</button><button class="button" type="submit">@(busy ? "Kaydediliyor…" : p.LatestCount is null ? "Sayımı kaydet" : "Yeniden sayım kaydet")</button></footer></fieldset></EditForm>
+        <section class="modal-body"><h3>Sayım geçmişi</h3>@foreach (var row in history.Entries) { <article class="receipt-line" @key="row.Id"><strong>@row.OperationDate.ToString("dd.MM.yyyy") · @row.Revision. sayım</strong><p>Beklenen: @Money(row.ExpectedAmount) · Sayılan: @Money(row.CountedAmount) · Fark: @Money(row.Difference)</p><p>@(row.Reason ?? "—") · @row.CreatedByName · @Timestamp(row.RecordedAt)</p><button class="text-button" disabled="@busy" @onclick="() => Day(row.OperationDate)">Bu günü kontrol et</button></article> }@if (history.Entries.Count == 0) { <p>Sayım geçmişi yok.</p> }
+        <div class="statement-pagination"><span>@history.TotalCount sayım kaydı</span><div><button class="button secondary compact" disabled="@(busy || history.Offset == 0)" @onclick="() => Load(Math.Max(0, offset - 25))">Önceki</button><button class="button secondary compact" disabled="@(busy || !history.HasMore)" @onclick="() => Load(offset + 25)">Sonraki</button></div></div></section>
+    }
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid AccountId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback<Guid> Saved { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private FinancePendingCommand? pending;
+    private FinancialAccountInfo? account;
+    private CashPreview? preview;
+    private CashHistory? history;
+    private CashCountInput? input;
+    private DateOnly? date;
+    private Guid user, activeId;
+    private int offset;
+    private bool loading, busy, review, disposed;
+    private string? error;
+    protected override async Task OnInitializedAsync() { user = Session.User!.UserId; activeId = AccountId; await Load(0); }
+    private async Task Filter()
+    {
+        if (busy || loading || disposed) return;
+        if (!FinanceText.Date(date) || date > preview?.Today || date < account?.OpeningDate) { error = "Sayım tarihi hesap açılışı ile bugün arasında olmalıdır."; return; }
+        await Load(0);
+    }
+    private async Task Day(DateOnly day) { if (busy || loading || disposed) return; date = day; await Load(0); }
+    private async Task Load(int next)
+    {
+        if (loading || disposed) return;
+        loading = true; error = null; offset = next; var ct = lifetime.Token;
+        try
+        {
+            pending = await Store.ReadAsync(user, TenantId, "cash-count"); if (disposed || pending is not null) return;
+            account = (await Api.GetAsync<FinancialAccountDetails>($"api/v1/tenants/{TenantId}/financial-accounts/{activeId}?limit=1", ct)).Account;
+            date ??= await Dates.TodayAsync();
+            if (disposed) return;
+            var path = $"api/v1/tenants/{TenantId}/financial-accounts/{activeId}/cash-counts";
+            var p = Api.GetAsync<CashPreview>($"{path}/preview?date={date:yyyy-MM-dd}", ct);
+            var h = Api.GetAsync<CashHistory>($"{path}?offset={next}&limit=25", ct);
+            await Task.WhenAll(p, h); if (disposed) return;
+            preview = await p; history = await h; input = new() { Preview = preview }; review = false;
+        }
+        catch (ApiException ex) { error = ex.Message; preview = null; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); preview = null; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task Submit()
+    {
+        if (busy || loading || disposed || review || pending is not null || input is null || date != preview?.Date) return;
+        busy = true; error = null;
+        try
+        {
+            var candidate = new FinancePendingCommand(Guid.NewGuid(), JsonSerializer.SerializeToElement(input.ToRequest(), Json), activeId, account?.Code);
+            pending = await Store.ReserveAsync(user, TenantId, "cash-count", candidate);
+            if (pending.Key == candidate.Key) await Post();
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Retry()
+    {
+        if (busy || disposed || pending is null) return;
+        busy = true; error = null;
+        try { await Post(); }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { error = StorageMessage(ex); }
+        finally { busy = false; }
+    }
+    private async Task Post()
+    {
+        var command = pending!;
+        try
+        {
+            var result = await Api.PostWithKeyAsync<CashCountInfo>($"api/v1/tenants/{TenantId}/financial-accounts/{command.AccountId}/cash-counts", command.Payload, command.Key);
+            if (result.Id != command.Key || result.AccountId != command.AccountId) throw new ApiException(0, "Kasa sayımı sonucu doğrulanamadı.");
+            await Store.ClearAsync(user, TenantId, "cash-count", command); pending = null; activeId = result.AccountId; date = result.OperationDate;
+            if (!disposed) { await Load(0); await Saved.InvokeAsync(activeId); }
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Message;
+            if (ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound || ex.Code == "cash_count_changed")
+            { await Store.ClearAsync(user, TenantId, "cash-count", command); pending = null; review = true; }
+            else if ((int)ex.Status == 0 || (int)ex.Status >= 500) error = "Kasa sayımının sonucu doğrulanamadı. Yeni kayıt oluşturmayın; aynı kaydı kontrol edin.";
+        }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

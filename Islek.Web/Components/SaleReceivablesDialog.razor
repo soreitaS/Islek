@@ -1,0 +1,116 @@
+@implements IDisposable
+@inject ApiClient Api
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Components.SaleDueDateDialog
+
+@if (selected is { } saleId)
+{
+    @if (reminder)
+    {
+        <SaleReminderDialog TenantId="Membership.TenantId" SaleId="saleId" Closed="Back" />
+    }
+    else
+    {
+        <SaleDetails @key="saleId" TenantId="Membership.TenantId" SaleId="saleId" Membership="Membership" CanRepeat="true" CanCredit="true" Closed="Back" Changed="SaleChanged" Repeated="Repeated" />
+    }
+}
+else
+{
+<UiDialog Title="Vade takibi" Description="Müşteri alacakları · Kalan borcu olan satışlar" Class="statement-modal receivables-modal" Closed="Closed">
+    <div class="modal-body">
+        <form class="statement-filter" @onsubmit="Apply" @onsubmit:preventDefault>
+            <div class="field"><label for="receivables-filter">Vade durumu</label><select id="receivables-filter" @bind="filter" disabled="@loading">@foreach (var entry in Filters) { <option value="@entry.Key">@entry.Value</option> }</select></div>
+            <button class="button" type="submit" disabled="@loading">Göster</button><button class="button secondary" type="button" disabled="@loading" @onclick="Refresh">Listeyi yenile</button>
+        </form>
+        <div aria-live="polite">
+            @if (loading) { <p role="status">Vade listesi yükleniyor…</p> }
+            else if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="Refresh">Yeniden dene</button> }
+            else if (result is { } list)
+            {
+                <p>@Date(list.Today) · Türkiye saati. Yaklaşan dönem: yarından @Date(list.UpcomingThrough) tarihine kadar.</p>
+                <div class="statement-totals" aria-label="Vade özeti">
+                    @foreach (var kind in Filters.Keys.Where(x => x != "All"))
+                    {
+                        var bucket = Bucket(list.Summary, kind);
+                        <div><small>@Filters[kind] · @bucket.Count satış</small><strong>@Money(bucket.Amount)</strong></div>
+                    }
+                </div>
+                <p class="muted small" data-receivables-summary>Tüm açık satışlar: @list.Summary.Count · @Money(list.Summary.Amount). Özetler tüm kayıtları kapsar. Vadesi bilinmeyen eski satışlar vadesiz gösterilir.</p>
+                <p data-receivables-selected>Seçili durum: <strong>@Filters[list.Filter]</strong> · @list.TotalCount satış · <strong>@Money(list.SelectedAmount)</strong></p>
+                @if (list.Entries.Count == 0)
+                {
+                    <div class="empty-state inline"><h3>Bu durumda açık satış yok.</h3><p>Tamamen tahsil edilmiş veya iadeyle kapanmış satışlar listelenmez.</p></div>
+                }
+                else
+                {
+                    <div class="table-wrap" tabindex="0" role="region" aria-label="Vadesi gelen alacaklar"><table class="data-table receivables-table"><thead><tr><th>Satış / müşteri</th><th>Vade</th><th>Durum</th><th class="align-right">Kalan borç</th><th><span class="sr-only">İşlem</span></th></tr></thead><tbody>
+                        @foreach (var row in list.Entries)
+                        {
+                            <tr @key="row.SaleId"><td><strong>@row.Number</strong><small class="receipt-supplier">@row.CustomerCode · @row.CustomerName</small></td><td>@Date(row.DueDate)</td><td><span class="badge @(row.Status == "Overdue" ? "peach" : "")">@Filters[row.Status]</span>@if (row.DaysUntilDue is { } days) { <small class="receipt-supplier">@(days < 0 ? $"{-(long)days} gün gecikmiş" : days == 0 ? "Bugün vadesi geliyor" : $"{days} gün kaldı")</small> }</td><td class="price-cell">@Money(row.RemainingAmount)</td><td><button class="text-button" aria-label="@($"{row.Number} satışını aç")" @onclick="() => Open(row.SaleId, false)">Satışı aç<UiIcon Name="arrow" /></button><button class="text-button" aria-label="@($"{row.Number} için hatırlatma hazırla")" @onclick="() => Open(row.SaleId, true)">Hatırlatma hazırla</button></td></tr>
+                        }
+                    </tbody></table></div>
+                }
+                <div class="statement-pagination"><span>@list.TotalCount satış · @(list.Entries.Count == 0 ? 0 : list.Offset + 1)–@(list.Offset + list.Entries.Count) gösteriliyor</span><div><button class="button secondary compact" disabled="@(list.Offset == 0)" @onclick="() => Load(list.Filter, Math.Max(0, list.Offset - list.Limit))">Önceki</button><button class="button secondary compact" disabled="@(!list.HasMore)" @onclick="() => Load(list.Filter, list.Offset + list.Limit)">Sonraki</button></div></div>
+                <p class="muted small">Tahsilat/iade kayıtlarına göre güncel kalan borç gösterilir. Satışı açıp Tahsilat al adımını kullanın.</p>
+            }
+        </div>
+    </div><footer class="modal-footer"><button class="button" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+</UiDialog>
+}
+@code {
+    [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public string InitialFilter { get; set; } = "All";
+    [Parameter] public EventCallback Changed { get; set; }
+    [Parameter] public EventCallback<Guid> Repeated { get; set; }
+    private static readonly Dictionary<string, string> Filters = new()
+    {
+        ["All"] = "Tüm açık satışlar", ["Overdue"] = "Geciken", ["DueToday"] = "Bugün", ["Upcoming"] = "Önümüzdeki 7 gün", ["Future"] = "Daha ileri", ["Unscheduled"] = "Vadesiz"
+    };
+    private readonly CancellationTokenSource lifetime = new();
+    private SaleReceivables? result;
+    private Guid? selected;
+    private bool loading, disposed, reminder;
+    private string filter = "All", requestedFilter = "All";
+    private int requestedOffset;
+    private string? error;
+    protected override Task OnInitializedAsync() => Load(InitialFilter, 0);
+    private Task Apply() => Load(filter, 0);
+    private Task Refresh() => Load(requestedFilter, requestedOffset);
+    private void Open(Guid id, bool showReminder) { selected = id; reminder = showReminder; }
+    private async Task Back() { selected = null; await Refresh(); }
+    private async Task SaleChanged(Guid id) { selected = id; await Changed.InvokeAsync(); }
+    private async Task Load(string nextFilter, int offset)
+    {
+        if (loading || disposed) return;
+        if (!Membership.IsOwner) { error = "Vade takibi için işletme sahibi yetkisi gerekir."; return; }
+        loading = true; error = null; result = null; requestedFilter = nextFilter; requestedOffset = offset; filter = nextFilter;
+        try
+        {
+            if (!Filters.ContainsKey(nextFilter)) throw new InvalidOperationException("Geçerli vade durumu seçin.");
+            var response = await Read(nextFilter, offset);
+            if (disposed) return;
+            // A collection/return in another screen can remove the last row on the last page.
+            if (offset > 0 && response.Entries.Count == 0)
+            {
+                offset = response.TotalCount == 0 ? 0 : (response.TotalCount - 1) / 50 * 50;
+                response = await Read(nextFilter, offset);
+            }
+            if (!disposed) { result = response; requestedOffset = offset; }
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (InvalidOperationException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private async Task<SaleReceivables> Read(string nextFilter, int offset)
+    {
+        var response = await Api.GetAsync<SaleReceivables>($"api/v1/tenants/{Membership.TenantId}/sales/receivables?filter={nextFilter}&offset={offset}&limit=50", lifetime.Token);
+        if (response.Filter != nextFilter || response.Offset != offset || response.Limit != 50 || response.HasMore && response.Entries.Count == 0)
+            throw new InvalidOperationException("Vade listesi yüklenemedi. Yeniden deneyin.");
+        return response;
+    }
+    private static ReceivableBucket Bucket(ReceivablesSummary summary, string kind) => kind switch
+    { "Overdue" => summary.Overdue, "DueToday" => summary.DueToday, "Upcoming" => summary.Upcoming, "Future" => summary.Future, _ => summary.Unscheduled };
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

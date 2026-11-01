@@ -1,5 +1,7 @@
 # Gün sonu kasa sayımı ve mutabakatı
 
+Blazor’da **Kasa ve banka → nakit kasa satırı → Gün sonu sayımı** kullanılabilir. Günlük özet, kullanıcı faaliyeti, fark/açıklama, hareket/sayım sürümü doğrulaması ve geçmiş taşındı. Sayım bakiyeyi değiştirmez. Yeni migration gerekmez.
+
 **Kasa ve banka → nakit kasanın yanındaki Gün sonu sayımı** düğmesini kullanın. Kasa detayında da aynı düğme bulunur. Bu işlem işletme sahibine açıktır; kasiyerin hesap bakiyelerini görme sınırı korunur. Banka ve POS hesaplarında fiziksel nakit sayımı yapılmaz.
 
 ## Günlük kullanım
@@ -51,6 +53,6 @@ Başarı ilk kayıtta `201`, aynı komut tekrarında `200` döndürür. Değişe
 
 `cash_counts` ve `cash_count_outbox` aynı PostgreSQL transaction’ında yazılır. Hareketler ve sayımlar ortak işletme kilidiyle sıralanır. Aynı kasa/tarih için artan sayım sürümü tutulur; beklenen tutar sunucuda hesaplanır. Outbox yazımı başarısızsa sayım da geri alınır. Kayıtlar değiştirilemez/silinemez; EF tenant filtresi, FORCE RLS ve yalnız SELECT/INSERT uygulama izinleriyle korunur.
 
-Migration: `AddCashCounts`. Yerel uygulama için `python3 scripts/dev-db.py migrate` çalıştırılıp API yeniden başlatılır. Testler: `python3 scripts/dev-db.py test`; arayüz: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --cash-count-only`.
+Migration: `AddCashCounts`. Yerel uygulama için `python3 scripts/dev-db.py migrate` çalıştırılıp API yeniden başlatılır. Testler: `python3 scripts/dev-db.py test`; arayüz: `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`.
 
 Bu paketle kasiyer izinleri ve gün sonu mutabakatı tamamlandı. Geliştirme sırasındaki sonraki paket **cari devir bakiyesi**, ardından **tek tahsilatın açık satışlara dağıtılması**dır.

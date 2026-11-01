@@ -1,0 +1,67 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject SalePendingStore Dates
+@using Microsoft.JSInterop
+@using static Islek.Web.Components.SaleDetails
+<UiDialog Title="Satış ve brüt kâr raporu" Description="KDV hariç satış − satış maliyeti = brüt kâr" Class="statement-modal" Closed="Closed">
+<div class="modal-body">
+    <form class="statement-filter" @onsubmit="Filter" @onsubmit:preventDefault><div class="field"><label for="report-from">Başlangıç tarihi</label><input id="report-from" type="date" @bind="from" min="2000-01-01" max="2100-12-31" disabled="@loading" /></div><div class="field"><label for="report-to">Bitiş tarihi</label><input id="report-to" type="date" @bind="to" min="2000-01-01" max="2100-12-31" disabled="@loading" /></div><button class="button" disabled="@loading">Göster</button><button class="text-button" type="button" disabled="@loading" @onclick="Clear">Tüm tarihler</button></form>
+    <p class="muted small">Satış ve iadeler kendi işlem tarihlerine göre hesaplanır. Maliyet satış anındaki kayıttır. Tahsilat, para iadesi, kira ve maaşlar dahil değildir. Hizmetlerde kayıtlı maliyet sıfırdır.</p>
+    @if (loading) { <p role="status">Rapor hazırlanıyor…</p> }
+    else if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="() => Load(offset)">Yeniden dene</button> }
+    else if (data is { } result)
+    {
+        var t = result.Totals;
+        var cards = new (string Label, decimal Value)[] { ("Net iskonto (KDV hariç)", t.NetDiscountAmount), ("Satış (KDV hariç)", t.SalesNetAmount), ("İade (KDV hariç)", t.ReturnsNetAmount), ("Net satış", t.NetSales), ("Net satış maliyeti", t.NetCost), ("Brüt kâr", t.GrossProfit) };
+        <div class="report-totals">@foreach (var card in cards) { <div><span>@card.Label</span><strong>@Money(card.Value)</strong></div> }<div><span>Brüt kâr marjı</span><strong>@(t.GrossMarginPercent is { } margin ? "%" + Quantity(margin) : "—")</strong></div></div>
+        <p class="muted small">Net KDV: @Money(t.NetTax) · KDV dahil net tutar: @Money(t.TotalIncludingTax). Net satış sıfır veya negatifse marj hesaplanmaz.</p>
+        <h3>Ürünlere göre satış</h3><p class="muted small">Net miktar azalan sırada. Miktarları ürünün kendi biriminde karşılaştırın.</p>
+        @if (result.Products.Count == 0) { <p>Bu tarih aralığında satış veya iade yok.</p> }
+        else
+        {
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Ürün satış raporu tablosu"><table class="data-table sales-report-table"><thead><tr><th>Ürün / birim</th><th>Satılan</th><th>İade</th><th>Net miktar</th><th>Net satış</th><th>Maliyet</th><th>Brüt kâr</th></tr></thead><tbody>
+            @foreach (var row in result.Products) { <tr @key="row.ProductId"><td><strong>@row.Sku · @row.Name</strong><small>@row.Unit</small></td><td>@Quantity(row.SoldQuantity)</td><td>@Quantity(row.ReturnedQuantity)</td><td>@Quantity(row.NetQuantity)</td><td>@Money(row.Amounts.NetSales)</td><td>@Money(row.Amounts.NetCost)</td><td>@Money(row.Amounts.GrossProfit)</td></tr> }
+            </tbody></table></div>
+        }
+        <div class="statement-pagination"><span>@result.TotalCount ürün · @(result.Products.Count == 0 ? 0 : result.Offset + 1)–@(result.Offset + result.Products.Count) gösteriliyor</span><div><button class="button secondary compact" disabled="@(result.Offset == 0)" @onclick="() => Load(Math.Max(0, offset - 50))">Önceki</button><button class="button secondary compact" disabled="@(!result.HasMore)" @onclick="() => Load(offset + 50)">Sonraki</button></div></div>
+    }
+</div><footer class="modal-footer"><button class="button" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+</UiDialog>
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private SalesReportInfo? data;
+    private DateOnly? from, to, appliedFrom, appliedTo;
+    private int offset;
+    private bool loading, disposed;
+    private string? error;
+    private static string Quantity(decimal value) => value.ToString("#,0.####", CultureInfo.GetCultureInfo("tr-TR"));
+    protected override async Task OnInitializedAsync()
+    {
+        try { var today = await Dates.TodayAsync(); if (disposed) return; from = appliedFrom = new(today.Year, today.Month, 1); to = appliedTo = today; }
+        catch (JSException) { error = "Güncel tarih okunamadı. Tarih filtresini kontrol edin."; return; }
+        await Load(0);
+    }
+    private async Task Filter()
+    {
+        if (loading || disposed) return;
+        if (from > to || from.HasValue && !FinanceText.Date(from) || to.HasValue && !FinanceText.Date(to)) { error = "Geçerli tarih aralığı girin."; return; }
+        appliedFrom = from; appliedTo = to; await Load(0);
+    }
+    private async Task Clear() { if (loading || disposed) return; from = to = appliedFrom = appliedTo = null; await Load(0); }
+    private async Task Load(int next)
+    {
+        if (loading || disposed) return;
+        loading = true; error = null; offset = next;
+        try
+        {
+            var query = $"offset={next}&limit=50" + (appliedFrom is { } f ? $"&from={f:yyyy-MM-dd}" : "") + (appliedTo is { } t ? $"&to={t:yyyy-MM-dd}" : "");
+            var result = await Api.GetAsync<SalesReportInfo>($"api/v1/tenants/{TenantId}/reports/sales?{query}", lifetime.Token); if (!disposed) data = result;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

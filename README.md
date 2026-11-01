@@ -1,6 +1,6 @@
 # İşlek
 
-**Blazor WebAssembly dönüşümü başladı:** ayrı `Islek.Web` projesindeki kayıt/giriş, işletme seçimi, ürün ekleme/düzenleme, fiyat/arşiv yönetimi, barkod, kritik stok seviyesi, ürün/stok geçmişi, stok sayımı/düzeltme, stok uyarıları, ürün/cari CSV aktarımı, cari kartı/iletişim/ekstre, devir bakiyesi, toplu tahsilat, satış listesi/oluşturma, sepet taslakları ve barkod/kamera ekranları API çalışırken `http://localhost:5289/ui/` adresinde açılır. Mevcut tam arayüz `/` adresinde çalışmaya devam eder. [Çalıştırma, dosya yapısı ve geçiş sırası](docs/blazor-donusumu.md).
+**Blazor WebAssembly ekranları hazır:** ayrı `Islek.Web` projesindeki kayıt/giriş, işletme seçimi, ürün ekleme/düzenleme, fiyat/arşiv yönetimi, barkod, kritik stok seviyesi, ürün/stok geçmişi, stok sayımı/düzeltme, stok uyarıları, ürün/cari CSV aktarımı, cari kartı/iletişim/ekstre, devir bakiyesi, toplu tahsilat, satış listesi/oluşturma, sepet taslakları, barkod/kamera, son fiyat/tekrar sepet ve satış sonrası tahsilat/iade, vade düzenleme, vade takip listesi, paylaşım, mal girişi, tedarikçi ödeme, alış iadesi ve tedarikçiden para iadesi, kasa/banka/POS, transfer, POS komisyonları, kasa sayımı, işletme giderleri, dönemsel kârlılık, satış raporu, genel bakış ve ekip/yetki yönetimi ekranları API çalışırken `http://localhost:5289/` adresinde açılır. Blazor ana adreste çalışır; eski ekran dosyaları kaldırılmıştır. [Çalıştırma, dosya yapısı ve geçiş sırası](docs/blazor-donusumu.md).
 
 **Vade takibi** hazır: yeni satışa isteğe bağlı vade tarihi eklenir; **Satışlar → Vade takibi** ve genel bakış kartları geciken, bugün vadesi gelen, yaklaşan ve vadesiz alacakları kalan tutarlarıyla gösterir. Tahsilat ve iadeler listeye yansır. Satış detayından gerekçeli vade atama/değiştirme/kaldırma ve kullanıcı izli geçmiş hazırdır. [Vade rehberi](docs/vade-takibi.md).
 
@@ -57,7 +57,7 @@ Rider’da **İşlek API** yapılandırmasını seçip **Run (▶)** düğmesine
 
 Terminalden başlatmak isterseniz `python3 scripts/dev-db.py run-api` çalışırken tarayıcıda **http://localhost:5289** adresini açın. **Hesap oluştur → işletme oluştur → ürün/tedarikçi ekle → Mal girişleri** adımlarını izleyin. Geliştirme veritabanına örnek kullanıcı veya işletme eklenmez; kendi hesabınızla başlayabilirsiniz. Masaüstü ve telefon düzenleri vardır.
 
-Arayüz, API'nin `wwwroot` klasöründen sunulur; Node/npm kurulumu veya ayrı ön yüz sunucusu gerekmez. Kullanım ve tarayıcı testleri: [Arayüz rehberi](docs/arayuz.md).
+Arayüz `Islek.Web` projesinde geliştirilir ve API tarafından aynı origin üzerinde sunulur; Node/npm kurulumu veya ayrı ön yüz sunucusu gerekmez. Kullanım ve tarayıcı testleri: [Arayüz rehberi](docs/arayuz.md).
 
 ## Yapı
 

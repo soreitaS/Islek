@@ -1,0 +1,87 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject FinancePendingStore Store
+@inject SalePendingStore Dates
+@using Microsoft.JSInterop
+@using static Islek.Web.Components.SaleDetails
+<div class="page-heading accounts-heading"><div><h1>Giderler</h1><p>Ödenmiş işletme giderlerini ve ödeme hesaplarını takip et.</p></div><div class="heading-actions"><button class="button secondary" disabled="@loading" @onclick="() => Load(offset)"><UiIcon Name="refresh" />Yenile</button><button class="button secondary" @onclick='() => modal = "profitability"'>Dönem özeti</button><button class="button secondary" @onclick='() => modal = "commissions"'>POS komisyonları</button><button class="button" @onclick='() => modal = "create"'>Gider ekle</button></div></div>
+<div class="read-only-note"><UiIcon Name="receipt" /><span>Ödenmiş tutarlar kaydedilir ve seçilen hesaptan düşer. POS komisyonları kendi ekranında otomatik kaydedilir; buraya tekrar eklemeyin. Bu giderler mevcut brüt kâr raporuna dahil değildir.</span></div>
+@if (pendingError is not null) { <p class="form-error" role="alert">@pendingError</p> }
+@if (pending is not null) { <p class="form-notice">Sonucu kontrol bekleyen gider var. <button class="text-button" @onclick='() => modal = "create"'>Gider sonucunu kontrol et</button></p> }
+<form class="statement-filter expense-filter" @onsubmit="Filter" @onsubmit:preventDefault><div class="field"><label for="expense-from">Başlangıç tarihi</label><input id="expense-from" type="date" @bind="from" min="2000-01-01" max="2100-12-31" disabled="@loading" /></div><div class="field"><label for="expense-to">Bitiş tarihi</label><input id="expense-to" type="date" @bind="to" min="2000-01-01" max="2100-12-31" disabled="@loading" /></div><div class="field"><label for="expense-category-filter">Kategori</label><select id="expense-category-filter" @bind="category" disabled="@loading"><option value="">Tüm kategoriler</option>@foreach (var c in ExpenseText.Categories) { <option value="@c.Key">@c.Title</option> }</select></div><button class="button" disabled="@loading">Göster</button><button class="text-button" type="button" disabled="@loading" @onclick="Clear">Tüm kayıtlar</button></form>
+<div id="expenses-region" aria-live="polite">
+@if (loading) { <p role="status">Giderler yükleniyor…</p> }
+else if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="() => Load(offset)">Yeniden dene</button> }
+else if (data is { } result)
+{
+    <div class="report-totals expense-totals"><div><span>Seçili dönemin gider toplamı</span><strong>@Money(result.TotalAmount)</strong></div></div>
+    @if (result.Entries.Count == 0) { <p class="panel expense-empty">Bu filtrelerde işletme gideri bulunamadı.</p> }
+    else
+    {
+        <div class="table-wrap" tabindex="0" role="region" aria-label="İşletme giderleri"><table class="data-table expense-table"><thead><tr><th>Gider / tarih</th><th>Kategori / açıklama</th><th>Ödenen hesap</th><th class="align-right">Tutar</th><th><span class="sr-only">İşlem</span></th></tr></thead><tbody>
+        @foreach (var row in result.Entries) { <tr @key="row.Id"><td><strong>@row.Number</strong><small class="receipt-supplier">@row.OperationDate.ToString("dd.MM.yyyy")</small></td><td><strong>@ExpenseText.Category(row.Category)</strong><small class="receipt-supplier expense-description">@row.Description</small></td><td>@row.AccountCode<small class="receipt-supplier">@row.AccountName</small></td><td class="price-cell">@Money(row.Amount)</td><td><button class="text-button" aria-label="@($"{row.Number} gider ayrıntıları")" @onclick="() => Open(row.Id)">Detay</button></td></tr> }
+        </tbody></table></div>
+    }
+    <div class="statement-pagination"><span>@result.TotalCount gider · @(result.Entries.Count == 0 ? 0 : result.Offset + 1)–@(result.Offset + result.Entries.Count) gösteriliyor</span><div><button class="button secondary compact" disabled="@(result.Offset == 0)" @onclick="() => Load(Math.Max(0, offset - 50))">Önceki</button><button class="button secondary compact" disabled="@(!result.HasMore)" @onclick="() => Load(offset + 50)">Sonraki</button></div></div>
+}
+</div>
+@if (modal == "create") { <ExpenseCreateDialog TenantId="Membership.TenantId" Closed="Close" Saved="Saved" /> }
+else if (modal == "details") { <AccountExpenseDetailsDialog @key="selected" TenantId="Membership.TenantId" ExpenseId="selected" Closed="Close" /> }
+else if (modal == "commissions") { <PosCommissionsDialog TenantId="Membership.TenantId" Closed="Close" /> }
+else if (modal == "profitability") { <ProfitabilityDialog TenantId="Membership.TenantId" Closed="Close" /> }
+@code {
+    [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
+    [Parameter] public Guid? SelectedExpense { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private ExpensePage? data;
+    private FinancePendingCommand? pending;
+    private DateOnly? from, to, appliedFrom, appliedTo;
+    private string category = "", appliedCategory = "";
+    private int offset;
+    private Guid selected;
+    private Guid? lastQuery;
+    private bool loading, disposed;
+    private string? modal, error, pendingError;
+    protected override async Task OnInitializedAsync()
+    {
+        Store.Changed += PendingChanged;
+        try { var today = await Dates.TodayAsync(); if (disposed) return; from = appliedFrom = new(today.Year, today.Month, 1); to = appliedTo = today; }
+        catch (JSException) { error = "Güncel tarih okunamadı. Tarih filtresini kontrol edin."; return; }
+        await Load(0);
+    }
+    protected override void OnParametersSet() { if (SelectedExpense != lastQuery) { lastQuery = SelectedExpense; if (SelectedExpense is { } id) Open(id); } }
+    private void Open(Guid id) { selected = id; modal = "details"; }
+    private async Task Close() { modal = null; await Load(offset); }
+    private async Task Saved(Guid id) { modal = null; await Load(0); if (!disposed) Open(id); }
+    private async Task Filter()
+    {
+        if (loading || disposed) return;
+        if (from > to || from.HasValue && !FinanceText.Date(from) || to.HasValue && !FinanceText.Date(to) || category != "" && !ExpenseText.ValidCategory(category))
+        { error = "Geçerli tarih aralığı ve kategori seçin."; return; }
+        appliedFrom = from; appliedTo = to; appliedCategory = category; await Load(0);
+    }
+    private async Task Clear() { if (loading || disposed) return; from = to = appliedFrom = appliedTo = null; category = appliedCategory = ""; await Load(0); }
+    private async Task Load(int next)
+    {
+        if (loading || disposed || !Membership.IsOwner) return;
+        loading = true; error = null; offset = next;
+        try
+        {
+            var query = $"offset={next}&limit=50" + (appliedFrom is { } f ? $"&from={f:yyyy-MM-dd}" : "") + (appliedTo is { } t ? $"&to={t:yyyy-MM-dd}" : "") + (appliedCategory != "" ? $"&category={Uri.EscapeDataString(appliedCategory)}" : "");
+            var result = await Api.GetAsync<ExpensePage>($"api/v1/tenants/{Membership.TenantId}/business-expenses?{query}", lifetime.Token); if (!disposed) data = result;
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+        await RefreshPending();
+    }
+    private void PendingChanged() { if (!disposed) _ = InvokeAsync(async () => { await RefreshPending(); if (!disposed) StateHasChanged(); }); }
+    private async Task RefreshPending()
+    {
+        if (disposed || Session.User is not { } user) return;
+        try { pending = await Store.ReadAsync(user.UserId, Membership.TenantId, "expense"); pendingError = null; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { pendingError = FinancePendingStore.StorageMessage(ex); }
+    }
+    public void Dispose() { disposed = true; Store.Changed -= PendingChanged; lifetime.Cancel(); lifetime.Dispose(); }
+}

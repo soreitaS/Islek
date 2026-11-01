@@ -59,6 +59,6 @@ Bu adım satır iskontosudur. [Karma ödeme](karma-odeme.md) hazırdır. Sepet t
 ## Doğrulama
 
 - `python3 scripts/dev-db.py test --filter Discount`: KDV dahil/hariç, yüzde/tutar, kesirli miktar, yuvarlama, sınırlar, peşin tahsilat, parçalı iade, stok maliyeti, rapor, güvenli tekrar ve müşteri verisi kapsamı.
-- `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --discount-only`: masaüstü/telefon, zorunlu neden, hatalı tutar, peşin satış, indirimli iade ve müşteri özeti.
+- `.local/browser-venv/bin/python scripts/browser/smoke-ui.py --blazor-only`: masaüstü/telefon, zorunlu neden, hatalı tutar, peşin satış, indirimli iade ve müşteri özeti.
 
 [Sepet taslağı ve bekletme](sepet-taslagi.md): kaydedilmemiş sepet bu tarayıcıda saklanır, geri açılırken güncel fiyat/stok kontrol edilir ve onaydan sonra mevcut satış akışıyla kaydedilir.

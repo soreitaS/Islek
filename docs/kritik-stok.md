@@ -1,6 +1,6 @@
 # Kritik stok seviyesi ve stok uyarıları
 
-31 Ekim 2026: Blazor `/ui/` ürünler ekranında da **Tüm uyarılar**, **Azalan stoklar** ve **Stoğu tükenenler** vardır. Uyarılar ilk kart sayfasıyla sınırlı değildir; sunucudan tüm aktif ürünler için okunur ve sayfalanır. [Blazor dönüşümü](blazor-donusumu.md).
+31 Ekim 2026: Blazor `/` ürünler ekranında da **Tüm uyarılar**, **Azalan stoklar** ve **Stoğu tükenenler** vardır. Uyarılar ilk kart sayfasıyla sınırlı değildir; sunucudan tüm aktif ürünler için okunur ve sayfalanır. [Blazor dönüşümü](blazor-donusumu.md).
 
 Ürün oluştururken **Minimum stok seviyesi (isteğe bağlı)** alanını doldurun veya mevcut üründe **Ürünler → Detay → Kritik stok seviyesi** açın. Seviyeyi yalnızca işletme sahibi değiştirebilir. Çalışanlar minimum seviyeyi, stok durumunu ve uyarıları okuyabilir.
 

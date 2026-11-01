@@ -39,7 +39,7 @@
         loading = true; error = null;
         try
         {
-            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "/ui/js/sale-drafts.js");
+            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "/js/sale-drafts.js");
             pending = await Store.ReadAsync(Session.User!.UserId, TenantId);
             drafts = await module.InvokeAsync<List<SaleDraftDocument>>("list", Session.User.UserId, TenantId);
         }

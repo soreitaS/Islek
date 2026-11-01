@@ -1,0 +1,71 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@inject FinancePendingStore Store
+@using Microsoft.JSInterop
+@using static Islek.Web.Components.SaleDetails
+<div class="page-heading accounts-heading"><div><h1>Kasa ve banka</h1><p>İşletmenin nakit, banka ve POS hesapları.</p></div><div class="heading-actions"><button class="button secondary" disabled="@loading" @onclick="() => Load(offset)"><UiIcon Name="refresh" />Yenile</button><button class="button secondary" @onclick='() => modal = "commissions"'>POS komisyonları</button><button class="button secondary" @onclick='() => modal = "transfer"'>Transfer yap</button><button class="button" @onclick='() => modal = "account"'>Hesap ekle</button></div></div>
+<div class="read-only-note"><UiIcon Name="receipt" /><span>Bakiye açılış, tahsilat, ödeme ve transfer hareketlerinin toplamıdır. Hesapsız eski kayıtlar bakiyeye dahil değildir. Tutarlar TRY.</span></div>
+@if (pendingError is not null) { <p class="form-error" role="alert">@pendingError</p> }
+@if (pendingAccount is not null) { <p class="form-notice">Sonucu kontrol bekleyen hesap açılışı var. <button class="text-button" @onclick='() => modal = "account"'>Hesap açılışı sonucunu kontrol et</button></p> }
+@if (pendingTransfer is not null) { <p class="form-notice">Sonucu kontrol bekleyen transfer var. <button class="text-button" @onclick='() => modal = "transfer"'>Transfer sonucunu kontrol et</button></p> }
+@if (pendingCount?.AccountId is { } countId) { <p class="form-notice">Sonucu kontrol bekleyen kasa sayımı var. <button class="text-button" @onclick="() => OpenCount(countId)">Kasa sayımı sonucunu kontrol et</button></p> }
+@if (loading) { <p role="status">Hesaplar yükleniyor…</p> }
+else if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="() => Load(offset)">Yeniden dene</button> }
+else if (data is { } result)
+{
+    <div id="accounts-region" aria-live="polite">
+    @if (result.Entries.Count == 0) { <div class="empty-state"><h3>Henüz hesap yok.</h3><p>İlk hesabını ve açılış bakiyesini ekleyebilirsin.</p><button class="button" @onclick='() => modal = "account"'>İlk hesabı ekle</button></div> }
+    else
+    {
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Kasa ve banka hesapları"><table class="data-table"><thead><tr><th>Hesap</th><th>Tür</th><th class="align-right">Bakiye</th><th><span class="sr-only">İşlem</span></th></tr></thead><tbody>
+        @foreach (var a in result.Entries) { <tr @key="a.Id"><td><strong>@a.Code</strong><small class="receipt-supplier">@a.Name</small></td><td>@FinanceText.Kind(a.Kind)</td><td class="price-cell">@Money(a.Balance)</td><td><button class="text-button" aria-label="@($"{a.Code} hesap ayrıntıları")" @onclick="() => OpenAccount(a.Id)">Detay</button>@if (a.Kind == "Cash") { <button class="text-button" aria-label="@($"{a.Code} gün sonu sayımı")" @onclick="() => OpenCount(a.Id)">Gün sonu sayımı</button> }</td></tr> }
+        </tbody></table></div>
+    }
+    <div class="statement-pagination"><span>@result.TotalCount hesap · @(result.Entries.Count == 0 ? 0 : result.Offset + 1)–@(result.Offset + result.Entries.Count) gösteriliyor</span><div><button class="button secondary compact" disabled="@(result.Offset == 0)" @onclick="() => Load(Math.Max(0, offset - 50))">Önceki</button><button class="button secondary compact" disabled="@(!result.HasMore)" @onclick="() => Load(offset + 50)">Sonraki</button></div></div>
+    </div>
+}
+@if (modal == "account") { <AccountEntryDialog TenantId="Membership.TenantId" Closed="Close" Saved="AccountSaved" /> }
+else if (modal == "transfer") { <AccountEntryDialog TenantId="Membership.TenantId" Transfer="true" Closed="Close" Saved="TransferSaved" /> }
+else if (modal == "details") { <AccountDetailsDialog @key="selected" TenantId="Membership.TenantId" AccountId="selected" Closed="Close" Count="OpenCount" /> }
+else if (modal == "cash") { <CashCountDialog @key="selected" TenantId="Membership.TenantId" AccountId="selected" Closed="Close" Saved="CountSaved" /> }
+else if (modal == "transfer-details") { <TransferDetailsDialog TenantId="Membership.TenantId" TransferId="selected" Closed="Close" /> }
+else if (modal == "commissions") { <PosCommissionsDialog TenantId="Membership.TenantId" Closed="Close" /> }
+@code {
+    [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
+    [Parameter] public Guid? SelectedAccount { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private FinancialAccountPage? data;
+    private FinancePendingCommand? pendingAccount, pendingTransfer, pendingCount;
+    private int offset;
+    private Guid selected;
+    private Guid? lastQuery;
+    private bool loading, disposed;
+    private string? modal, error, pendingError;
+    protected override async Task OnInitializedAsync() { Store.Changed += PendingChanged; await Load(0); }
+    protected override void OnParametersSet() { if (SelectedAccount != lastQuery) { lastQuery = SelectedAccount; if (SelectedAccount is { } id) OpenAccount(id); } }
+    private void OpenAccount(Guid id) { selected = id; modal = "details"; }
+    private void OpenCount(Guid id) { selected = id; modal = "cash"; }
+    private async Task Close() { modal = null; await Load(offset); }
+    private async Task AccountSaved(Guid id) { modal = null; await Load(0); if (!disposed) OpenAccount(id); }
+    private async Task TransferSaved(Guid id) { modal = null; await Load(offset); if (!disposed) { selected = id; modal = "transfer-details"; } }
+    private async Task CountSaved(Guid id) { await Load(offset); }
+    private async Task Load(int next)
+    {
+        if (loading || disposed || !Membership.IsOwner) return;
+        loading = true; error = null; offset = next;
+        try { var result = await Api.GetAsync<FinancialAccountPage>($"api/v1/tenants/{Membership.TenantId}/financial-accounts?offset={next}&limit=50", lifetime.Token); if (!disposed) data = result; }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+        await RefreshPending();
+    }
+    private void PendingChanged() { if (!disposed) _ = InvokeAsync(async () => { await RefreshPending(); if (!disposed) StateHasChanged(); }); }
+    private async Task RefreshPending()
+    {
+        if (disposed || Session.User is not { } user) return;
+        try { pendingAccount = await Store.ReadAsync(user.UserId, Membership.TenantId, "account"); pendingTransfer = await Store.ReadAsync(user.UserId, Membership.TenantId, "transfer"); pendingCount = await Store.ReadAsync(user.UserId, Membership.TenantId, "cash-count"); pendingError = null; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { pendingError = FinancePendingStore.StorageMessage(ex); }
+    }
+    public void Dispose() { disposed = true; Store.Changed -= PendingChanged; lifetime.Cancel(); lifetime.Dispose(); }
+}

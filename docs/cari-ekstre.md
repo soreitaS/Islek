@@ -2,7 +2,7 @@
 
 İşletme sahibi **Cariler → Detay → Cari ekstre** yolundan seçilen carinin satış, tahsilat, satış iadesi, para iadesi, mal girişi ve tedarikçi ödeme hareketlerini tek listede görebilir. Çalışanların ekstre erişimi yoktur. Ekstre veriyi okur; ödeme, mahsup veya stok hareketi oluşturmaz.
 
-Blazor arayüzünde de `http://localhost:5289/ui/parties` üzerinden **Detay → Cari ekstre** açılır. Cari devir kaydı ve toplu tahsilat da Blazor’a taşındı.
+Blazor arayüzünde de `http://localhost:5289/parties` üzerinden **Detay → Cari ekstre** açılır. Cari devir kaydı ve toplu tahsilat da Blazor’a taşındı.
 
 Rider’da uygulama çalışıyorsa **Stop → Run** yapın. Ekstre mevcut hareketleri okur. Satış iadeleri için `AddSaleReturns`, `AddSaleRefunds` ve `AddSupplierPayments` migration’ları uygulanmış olmalıdır.
 

@@ -1,0 +1,6 @@
+@page "/overview"
+@inject WorkspaceSession Session
+<PageTitle>Genel bakış · İşlek</PageTitle>
+<WorkspaceGate>
+    @if (Session.Tenant is { } membership) { <OverviewDashboard @key="membership.TenantId" Membership="membership" /> }
+</WorkspaceGate>

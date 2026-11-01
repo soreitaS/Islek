@@ -30,7 +30,7 @@
         if (!firstRender) return;
         try
         {
-            cameraModule = await JS.InvokeAsync<IJSObjectReference>("import", "/ui/js/barcode-camera.js");
+            cameraModule = await JS.InvokeAsync<IJSObjectReference>("import", "/js/barcode-camera.js");
             if (disposed) { await cameraModule.DisposeAsync(); return; }
             reference = DotNetObjectReference.Create(this);
             cameraToken = await cameraModule.InvokeAsync<string>("attach", barcodeInput, video, reference);

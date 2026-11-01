@@ -2,7 +2,7 @@
 
 Başlangıç tarihi: 18 Ekim 2026.
 
-30 Ekim 2026 UI kararı: ayrı `Islek.Web` Blazor WebAssembly projesi ile aşamalı dönüşüm başladı. İlk paket `/ui/` altında çalışır; eski arayüz kalan işlemler için korunur. Güncel kapsam ve taşıma sırası: [Blazor dönüşümü](blazor-donusumu.md).
+30 Ekim 2026 UI kararı: ayrı `Islek.Web` Blazor WebAssembly projesi ile aşamalı dönüşüm başladı. İlk paket `/` altında çalışır; eski arayüz kalan işlemler için korunur. Güncel kapsam ve taşıma sırası: [Blazor dönüşümü](blazor-donusumu.md).
 
 24 Ekim 2026 güncel geliştirme öncelikleri ve resmî kaynaklara dayalı rakip araştırması: [Geliştirme yol haritası](gelistirme-yol-haritasi-2026-10-24.md). Aşağıdaki ilk kapsam tarihsel başlangıç planıdır; tüm satırları tamamlanmış özellik değildir.
 

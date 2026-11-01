@@ -97,7 +97,7 @@ def run(page, base, tenant, artifacts):
     # Another tab changes the same draft; the first tab never overwrites it or posts.
     open_from_list('Fiyat kontrolü')
     other = page.context.new_page()
-    other.goto(base + '/ui/tenants')
+    other.goto(base + '/tenants')
     other.get_by_role('button', name=re.compile(r'İşletmeyi aç\s*:\s*Blazor Birinci İşletme')).click()
     other.get_by_role('button', name='Satışlar', exact=True).click()
     open_from_list('Fiyat kontrolü', other)

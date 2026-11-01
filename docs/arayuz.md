@@ -1,4 +1,4 @@
-# İşlek — ilk arayüz
+# İşlek — Blazor arayüzü
 
 **Satışlar → Vade takibi** veya genel bakıştaki vade kartları: Geciken, Bugün, Önümüzdeki 7 gün, Daha ileri ve Vadesiz durumlarını filtreleyin. **Satışı aç → Tahsilat al** ile alacağı kapatabilirsiniz. Yeni satış formunda isteğe bağlı vade tarihi girilir; eski satışlar vade belirtilmemiş olarak kalır. [Vade rehberi](vade-takibi.md).
 
@@ -29,12 +29,12 @@ Temiz kurulumda önce `dotnet restore İşlek.slnx`, `dotnet tool restore` ve `p
 
 ## İlk deneme
 
-1. **Hesap oluştur** sekmesinde ad soyad, e-posta ve parola girin. Parola en az 12 karakter, büyük/küçük harf ve rakam içermelidir. Başarıyla kayıt olunca arayüz giriş yapar.
-2. **İşletmemi oluştur** alanında işletme adını girin. İşletme sahibi olarak genel bakış ekranına geçersiniz.
+1. **Hesap oluştur** sekmesinde ad soyad, e-posta ve parola girin. Parola en az 12 karakter, büyük/küçük harf ve rakam içermelidir. Başarıyla kayıt olunca e-posta ve parolanızla giriş yapın.
+2. **İşletme oluştur** alanında işletme adını girin. İşletme sahibi olarak ürünler ekranına geçersiniz; Genel bakış menüden açılır.
 3. **Ürünler → Ürün ekle** üzerinden ad, benzersiz kod, isteğe bağlı barkod, birim, ürün/hizmet türü, fiyat, KDV oranı ve dahil/hariç tercihini kaydedin. Fiyatta `149,90` veya `149.90` kullanılabilir; binlik ayırıcı girilmez.
 4. **Cariler → Cari ekle** üzerinden cari adı, benzersiz kod ve müşteri/tedarikçi türünü girin. Aynı cari her iki türde olabilir.
 5. Arama alanı ve tür filtreleriyle kartları bulun. **Detay** düğmesi kart bilgilerini açar.
-6. Birden fazla işletme için sol menünün üstündeki işletme seçimini kullanın. Sayfa yenilenince son seçilen işletme, güncel üyelikler yeniden kontrol edilerek açılır.
+6. Birden fazla işletme için sol menünün üstündeki işletme seçimini kullanın. Normal sayfa yenilemesinde işletme yeniden seçilir; eski hash yer imlerindeki tercih ayrıca güncel üyelikle doğrulanır.
 
 Başlangıçta listeler boştur. Arayüz gelir, stok veya bakiye için örnek tutar göstermez. Genel bakıştaki sayılar yüklenen ürün/cari kartlarından gelir; başlangıç adımları gerçek kayıtlara göre tamamlanır.
 
@@ -50,11 +50,11 @@ Kullanıcı kodu akışı mesaj göndermez. Ayrıntılı rol ve oturum davranı�
 
 ## Veri ve erişim davranışı
 
-Arayüz her veri değiştiren istekte güncel CSRF token’ı alır; oturum HttpOnly cookie ile korunur. Parola/token localStorage veya sessionStorage’a yazılmaz. sessionStorage kullanıcıya göre son işletme UUID’sini ve sonucu doğrulanmamış mal girişi/satış/tahsilat/ürün iadesi/para iadesi/tedarikçi ödemesinin işlem anahtarı/gövdesini saklar; sunucu bu tercihe yetki olarak güvenmez. Kartlar bellekte tutulur, çıkışta/işletme değişiminde temizlenir. İstek hatasında finansal veya kart yazımı otomatik tekrarlanmaz.
+Arayüz her veri değiştiren istekte güncel CSRF token’ı alır; oturum HttpOnly cookie ile korunur. Parola/token localStorage veya sessionStorage’a yazılmaz. sessionStorage eski yer imleri için yalnız gezinme tercihini ve sonucu doğrulanmamış mal girişi/satış/tahsilat/ürün iadesi/para iadesi/tedarikçi ödemesinin işlem anahtarı/gövdesini saklar; sunucu bu tercihe yetki olarak güvenmez. Kartlar bellekte tutulur, çıkışta/işletme değişiminde temizlenir. İstek hatasında finansal veya kart yazımı otomatik tekrarlanmaz.
 
 Üyelik veya rol değişince 403 yanıtı güncel işletme seçimini/rolünü yükler. Süresi dolmuş oturum 401 yanıtında giriş ekranına döner. Sunucu/bağlantı hatalarında yeniden deneme sunulur; boş listelerle hata durumu birbirinden ayrılır. Kart adları metin olarak işlenir. CSP, haricî script/nesne ve iframe gömmesini sınırlar.
 
-Kart ekranları şu anda **oluşturma, listeleme ve detay okuma** içindir. CSV ile toplu oluşturma ve önizleme de hazırdır; satışta barkod okuma ve Ürünler → Detay → Barkod düzenle de hazırdır; diğer kart alanlarının genel düzenlenmesi/silinmesi sonraki işlerdir. İşletme sahibi Cariler → Detay → Cari ekstre yolundan satış/tahsilat/mal girişini, tarih aralığını ve devreden net bakiyeyi görebilir. [Cari ekstre rehberi](cari-ekstre.md). Satış detayında Tahsilat al, kalan borç ve tahsilat geçmişi hazırdır. [Tahsilat rehberi](tahsilat.md). Mal girişi, satış, ürün stok miktarı ve sahibi için cari detayında alış/satış borçları hazırdır. [Satış rehberi](satis.md). [Mal girişi rehberi](mal-girisi.md). Ürün/cari kartları API’den 100’erli sayfalarla tamamen yüklenir; arama, filtreler, genel bakış sayıları ve işlem seçimleri tüm yüklenen kartları kapsar.
+Kart ekranları şu anda **oluşturma, listeleme ve detay okuma** içindir. CSV ile toplu oluşturma ve önizleme de hazırdır; satışta barkod okuma ve Ürünler → Detay → Barkod düzenle de hazırdır; ürün kartı/fiyat düzenleme ve arşiv, cari iletişim düzenleme de Blazor içinde hazırdır. İşletme sahibi Cariler → Detay → Cari ekstre yolundan satış/tahsilat/mal girişini, tarih aralığını ve devreden net bakiyeyi görebilir. [Cari ekstre rehberi](cari-ekstre.md). Satış detayında Tahsilat al, kalan borç ve tahsilat geçmişi hazırdır. [Tahsilat rehberi](tahsilat.md). Mal girişi, satış, ürün stok miktarı ve sahibi için cari detayında alış/satış borçları hazırdır. [Satış rehberi](satis.md). [Mal girişi rehberi](mal-girisi.md). Kart listeleri 100’erli sayfalarla yüklenir; daha fazla yükleme ve arama sınırı ekranda belirtilir. Genel bakış ilk 100 ürün/cariyi sayar. İşlem seçimleri bütün gereken sayfaları yükler.
 
 ## Doğrulama
 
@@ -119,7 +119,7 @@ Sol menü **Giderler → Gider ekle**: kategori, açıklama, kasa/banka, ödenen
 
 ## Tedarikçiden para iadesi
 
-**Mal girişleri → Detay → Para iadesi al**: tedarikçiden gelen tutarı, nakit/banka yöntemini, hesabı ve tarihi seçin. Kasa/banka artar, geri alınacak tutar azalır. Kısmi ve tam kayıt desteklenir; tutar alacağı aşamaz. Geçmiş, net ödeme ve kalan alacak detayda gösterilir. [Kurallar ve API](tedarikciden-para-iadesi.md).
+**Mal girişleri → Detay → Tedarikçiden para iadesi**: tedarikçiden gelen tutarı, nakit/banka yöntemini, hesabı ve tarihi seçin. Kasa/banka artar, geri alınacak tutar azalır. Kısmi ve tam kayıt desteklenir; tutar alacağı aşamaz. Geçmiş, net ödeme ve kalan alacak detayda gösterilir. [Kurallar ve API](tedarikciden-para-iadesi.md).
 
 ## Satış özeti ve PDF
 

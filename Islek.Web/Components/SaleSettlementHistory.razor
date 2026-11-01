@@ -1,0 +1,35 @@
+@using static Islek.Web.Components.SaleDetails
+<section class="payment-history"><h3>Tahsilat geçmişi</h3>
+    @if (Payments.Payments.Count == 0) { <p class="muted">Henüz tahsilat yok.</p> }
+    @foreach (var receipt in Payments.Payments)
+    {
+        <article @key="receipt.Id"><strong>@receipt.Number · @Money(receipt.Amount)</strong><p>@receipt.OperationDate.ToString("dd.MM.yyyy") · @Method(receipt.Method) · @Account(receipt)</p>
+            @if (receipt.Reference is not null) { <p>@receipt.Reference</p> }
+            @if (receipt.CollectionId is not null) { <p class="muted small">Toplu tahsilattan dağıtılmıştır.</p> }
+        </article>
+    }
+</section>
+<section class="payment-history"><h3>İade geçmişi</h3>
+    @if (Returns.Returns.Count == 0) { <p class="muted">Henüz iade yok.</p> }
+    @foreach (var receipt in Returns.Returns)
+    {
+        <article @key="receipt.Id"><strong>@receipt.Number · @Money(receipt.TotalAmount)</strong><p>@receipt.OperationDate.ToString("dd.MM.yyyy") · @receipt.Reason</p>
+            @foreach (var line in receipt.Lines) { <p>@line.Sku · @line.Name · @line.Quantity.ToString("#,0.####", Turkish) @line.Unit · @Money(line.TotalAmount)</p> }
+        </article>
+    }
+</section>
+<section class="payment-history refund-history"><h3>Para iadesi geçmişi</h3>
+    @if (Refunds.Refunds.Count == 0) { <p class="muted">Henüz geri ödeme yok.</p> }
+    @foreach (var receipt in Refunds.Refunds)
+    {
+        <article @key="receipt.Id"><strong>@receipt.Number · @Money(receipt.Amount)</strong><p>@receipt.OperationDate.ToString("dd.MM.yyyy") · @Method(receipt.Method) · @Account(receipt)</p>@if (receipt.Reference is not null) { <p>@receipt.Reference</p> }</article>
+    }
+</section>
+@code {
+    [Parameter, EditorRequired] public SalePaymentsInfo Payments { get; set; } = default!;
+    [Parameter, EditorRequired] public SaleReturnsInfo Returns { get; set; } = default!;
+    [Parameter, EditorRequired] public SaleRefundsInfo Refunds { get; set; } = default!;
+    private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
+    private static string Method(string method) => method switch { "Cash" => "Nakit", "Card" => "Kart", "Bank" => "Banka", _ => method };
+    private static string Account(SaleMoneyReceipt receipt) => receipt.AccountId is null ? "Hesaba bağlanmamış eski kayıt" : $"{receipt.AccountCode} · {receipt.AccountName}";
+}

@@ -1,5 +1,7 @@
 # Tedarikçiye ödeme kaydı
 
+Blazor’da da `http://localhost:5289/receipts` → **Mal girişleri → Detay → Ödeme yap** kullanılabilir. Güncel kalan borç ve tüm hesap sayfaları yüklenir; nakit için kasa, banka/kart için banka hesabı seçilir. Başarıda belge, liste ve ödeme geçmişi yenilenir. Kayıp yanıtta **Tedarikçi ödemesi sonucunu kontrol et** aynı UUID/gövdeyle devam eder. Yeni migration gerekmez; yalnız işletme sahibine açıktır.
+
 İşletme sahibi **Mal girişleri → Detay → Ödeme yap** yolundan tedarikçiye yaptığı ödemeyi kaydeder. Ödeme ilgili mal girişinin borcunu azaltır; stok miktarı ve maliyeti değişmez. Banka transferi veya kart çekimi başlatılmaz.
 
 Yeni kurulumda `python3 scripts/dev-db.py migrate` çalıştırılır. Rider’da **İşlek API → Run**, uygulama açıksa **Stop → Run** kullanılır.

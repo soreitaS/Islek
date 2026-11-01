@@ -1,5 +1,7 @@
 # Hesaplar arası transfer
 
+Blazor’da **Kasa ve banka → Transfer yap** kullanılabilir. POS → banka komisyonu, net giriş, güncel hesaplar, açılış tarihleri ve güvenli tekrar aynı API kurallarıyla çalışır. Transfer belgesi ve hesap hareketleri Blazor içinde açılır. Yeni migration gerekmez.
+
 İşletme sahibi **Kasa ve banka → Transfer yap** yolunu kullanır. Kaynak hesap, hedef hesap, tutar ve tarihi seçip açıklama girebilir. **Transferi kaydet** sonucunda transfer numarası ve iki hesap bilgisi gösterilir. Her iki hesabın **Detay → Hesap hareketleri → Transfer detayı** yolundan da aynı kayda ulaşılır.
 
 Kasadan bankaya yatırma, bankadan kasaya çekme ve POS bakiyesini bankaya aktarma bu formdan kaydedilir. Komisyon sıfırsa kaynak tutarının tamamı hedefe girer. POS → banka yönünde [komisyon gideri](pos-komisyonu.md) girilebilir; hedefe komisyon sonrası net tutar geçer. Banka/POS işlemi başlatmaz; gerçekleşmiş aktarımın kaydıdır.

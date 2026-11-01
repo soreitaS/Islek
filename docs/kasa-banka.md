@@ -1,5 +1,7 @@
 # Kasa, banka ve POS hesapları
 
+Blazor’da `http://localhost:5289/accounts` → **Kasa ve banka** üzerinden hesap listesi, açılış bakiyesi ve hareket detayları kullanılabilir. Transfer, POS komisyonları ve kasa sayımı da bu ekrandadır. Yeni migration gerekmez; işletme sahibi yetkisi gerekir.
+
 İşletme sahibi **Kasa ve banka → Hesap ekle** ile hesap kodu, adı, türü, açılış tarihi ve bakiyesini girer. Kod işletme içinde benzersizdir ve büyük harfe çevrilir. Para birimi TRY’dir. Sıfır açılış da tarihli bir hareket olarak kaydedilir.
 
 Nakit kasa negatif açılamaz. Banka ve POS için negatif devir bakiyesi girilebilir. Tutar ±1.000.000.000 TL aralığında ve en fazla iki ondalıklıdır. Tarih 2000–2100 aralığındadır. Açıklama isteğe bağlıdır; boşsa “Açılış bakiyesi” olur. Açılış, hesap kartı ve olay kaydı tek veritabanı işleminde kesinleşir. Bu aşamada düzenleme/silme bulunmaz.
