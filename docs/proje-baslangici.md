@@ -2,6 +2,8 @@
 
 Başlangıç tarihi: 18 Ekim 2026.
 
+1 Kasım 2026: Blazor dönüşümü tamamlandı; ana adres Blazor'u açar, eski arayüz dosyaları kaldırıldı. Sıradaki işler ve yeni rakip analizinin değerlendirmesi: [güncel ürün yol haritası](gelistirme-yol-haritasi-2026-11-01.md). Aşağıdaki tarihlenmiş kapsam başlangıç/geçiş kararlarını tarihsel olarak korur.
+
 30 Ekim 2026 UI kararı: ayrı `Islek.Web` Blazor WebAssembly projesi ile aşamalı dönüşüm başladı. İlk paket `/` altında çalışır; eski arayüz kalan işlemler için korunur. Güncel kapsam ve taşıma sırası: [Blazor dönüşümü](blazor-donusumu.md).
 
 24 Ekim 2026 güncel geliştirme öncelikleri ve resmî kaynaklara dayalı rakip araştırması: [Geliştirme yol haritası](gelistirme-yol-haritasi-2026-10-24.md). Aşağıdaki ilk kapsam tarihsel başlangıç planıdır; tüm satırları tamamlanmış özellik değildir.

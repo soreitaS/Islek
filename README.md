@@ -124,7 +124,9 @@ WhatsApp paylaşımı satış detayından **Görsel / PDF paylaş**, hatırlatma
 
 [Geçici HTTPS telefon denemesi](docs/telefon-denemesi.md): Rider’da **İşlek Telefon Denemesi → Run**; kapatmak için **İşlek Telefon Denemesini Kapat → Run**. Hesap/domain gerektirmeyen geçici tünel kullanılır.
 
-[24 Ekim 2026 geliştirme yol haritası ve rekabet araştırması](docs/gelistirme-yol-haritasi-2026-10-24.md): mevcut kod/doküman boşlukları, altı ürünün resmî kaynakları, pilot koşulları ve önerilen iş paketleri.
+[Güncel ürün yol haritası — 1 Kasım 2026](docs/gelistirme-yol-haritasi-2026-11-01.md): Blazor sonrası durum, yeni rakip analizinin değerlendirmesi, günlük özet, yaşlandırma, tahsilat, fiyat yönetimi, e-belge ve pilot hazırlığı sırası.
+
+[24 Ekim 2026 rekabet araştırması ve önceki plan](docs/gelistirme-yol-haritasi-2026-10-24.md): tarihsel değerlendirme ve tamamlanan ilk iş paketleri.
 
 [Ürün kartı ve fiyat yönetimi](docs/urun-karti-fiyat-yonetimi.md): ad, kategori/marka, satış fiyatı/KDV düzenleme; gerekçeli değişiklik geçmişi ve arşiv/etkinleştirme hazır. **Ürünler → Detay** üzerinden kullanılır.
 

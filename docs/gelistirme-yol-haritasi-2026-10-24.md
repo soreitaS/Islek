@@ -1,5 +1,7 @@
 # İşlek — geliştirme sırası, rekabet araştırması ve farklılaşma önerisi
 
+> Güncel geliştirme sırası: [1 Kasım 2026 ürün yol haritası](gelistirme-yol-haritasi-2026-11-01.md). Bu belge 24 Ekim araştırmasını ve sonraki tamamlama notlarını tarihsel olarak korur; aşağıdaki mevcut durum tablosu bugünkü kapsam değildir.
+
 Tarih: **24 Ekim 2026**. Durum: **araştırma ve öneri**; araştırma sonrasında ilk paket [ürün kartı/fiyat yönetimi](urun-karti-fiyat-yonetimi.md) tamamlandı. İkinci paket [Genel Müşteri ve atomik peşin satış](pesin-satis.md) da tamamlandı. Diğer iş paketleri öneri durumundadır. Bölüm 3 araştırma anındaki durumu anlatır.
 
 ## 1. Karar özeti
