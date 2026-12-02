@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Threading.RateLimiting;
+using Islek.Api.Sharing;
 using Islek.Domain.Tenancy;
 using Islek.Infrastructure.Identity;
 using Microsoft.AspNetCore.Authorization;
@@ -65,7 +67,18 @@ public static class SecurityRegistration
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            foreach (var name in new[] { "exports", "public-shares" })
+            options.OnRejected = (context, _) =>
+            {
+                if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+                    context.HttpContext.Response.Headers.RetryAfter = Math.Max(1, Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+                var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
+                    .CreateLogger("Islek.Api.RateLimiting");
+                logger.LogWarning("Rate limit exceeded {Path} {ClientIp}",
+                    ShareTokenMasker.MaskPath(context.HttpContext.Request.Path.Value),
+                    context.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown");
+                return ValueTask.CompletedTask;
+            };
+            foreach (var name in new[] { "exports", "public-shares", "public-statement-shares" })
                 options.AddPolicy(name, context => RateLimitPartition.GetFixedWindowLimiter(
                     context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions
                     { PermitLimit = 40, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));

@@ -1,0 +1,81 @@
+@implements IDisposable
+@inject ApiClient Api
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Components.SaleDueDateDialog
+@if (Membership.IsOwner)
+{
+    @if (collecting)
+    {
+        <CollectionDialog TenantId="Membership.TenantId" CustomerId="CustomerId" Closed="BackFromCollection" />
+    }
+    else if (saleId is { } sale)
+    {
+        <SaleDetails @key="sale" TenantId="Membership.TenantId" SaleId="sale" Membership="Membership" Closed="BackFromSale" />
+    }
+    else
+    {
+        <UiDialog Title="Müşteri açık kalemleri" Description="Güncel açık satışlar ve müşteri devri" Class="statement-modal aging-modal" Closed="Closed">
+        <div class="modal-body">
+            @if (loading) { <p role="status">Açık kalemler yükleniyor…</p> }
+            else if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="Refresh">Yeniden dene</button> }
+            else if (result is { } detail)
+            {
+                <h3>@detail.Customer.Code · @detail.Customer.Name @if (!detail.Customer.IsActive) { <span class="badge">Pasif</span> }</h3>
+                <p>@Date(detail.Today) · Türkiye günü · Güncel kayıtlı açık borç</p>
+                <CustomerAgingSummary Amounts="detail.Customer" />
+                <p class="muted small">İleri işlem tarihli kesinleşmiş kayıtlar güncel bakiyeye dahildir. Tutarlar TRY ve KDV dahildir. Liste filtresinden bağımsız olarak müşterinin bütün pozitif açık satış/devir kalemleri gösterilir.</p>
+                <p data-aging-open-total><strong>@detail.TotalCount açık kalem · @Money(detail.OpenAmount)</strong> · Bütün açık kalemlerin toplamı; yalnız bu sayfanın toplamı değildir.</p>
+                @if (detail.OpenAmount != detail.Customer.Receivable)
+                { <p class="form-error" role="alert">Açık kalem toplamı ile müşteri alacağı uyuşmuyor. Listeyi yenileyip kayıtları kontrol edin.</p> }
+                @if (detail.Entries.Count == 0)
+                { <div class="empty-state inline"><h3>Bu müşterinin açık satış veya devir borcu yok.</h3><p>Müşteri lehine tutarlar ve tedarikçi bakiyeleri yukarıda ayrı gösterilir.</p></div> }
+                else
+                {
+                    <div class="table-wrap" tabindex="0" role="region" aria-label="Müşteri açık kalem listesi"><table class="data-table aging-items-table"><thead><tr><th>Belge</th><th>Tarih / güncel vade</th><th>Vade grubu</th><th class="align-right">Satış / güncel devir</th><th class="align-right">Ürün iadesi</th><th class="align-right">Tahsilat</th><th class="align-right">Para iadesi</th><th class="align-right">Açık tutar</th><th><span class="sr-only">İşlem</span></th></tr></thead><tbody>
+                    @foreach (var row in detail.Entries)
+                    {
+                        <tr @key="row.Id"><td><strong>@row.Number</strong><small class="receipt-supplier">@(row.Kind == "Sale" ? "Satış" : "Müşteri devri · Güncel bakiye")</small></td><td>@Date(row.OperationDate)<small class="receipt-supplier">Vade: @Date(row.DueDate)</small></td><td><span class="badge @(row.DaysOverdue > 0 ? "peach" : "")">@CustomerAgingText.Filters.GetValueOrDefault(row.Status, row.Status)</span>@if (row.DaysOverdue > 0) { <small class="receipt-supplier">@row.DaysOverdue gün gecikmiş</small> }</td><td class="price-cell">@Money(row.Amount)</td><td class="price-cell">@Money(row.ReturnedAmount)</td><td class="price-cell">@Money(row.PaidAmount)</td><td class="price-cell">@Money(row.RefundedAmount)</td><td class="price-cell">@Money(row.RemainingAmount)</td><td>@if (row.Kind == "Sale") { <button class="text-button" aria-label="@($"{row.Number} satışını aç")" @onclick="() => saleId = row.Id">Satışı aç<UiIcon Name="arrow" /></button> }</td></tr>
+                    }
+                    </tbody></table></div>
+                }
+                <div class="statement-pagination"><span>@detail.TotalCount açık kalem · @(detail.Entries.Count == 0 ? 0 : detail.Offset + 1)–@(detail.Offset + detail.Entries.Count) gösteriliyor</span><div><button class="button secondary compact" disabled="@(detail.Offset == 0)" @onclick="() => Load(Math.Max(0, detail.Offset - detail.Limit))">Önceki</button><button class="button secondary compact" disabled="@(!detail.HasMore)" @onclick="() => Load(detail.Offset + detail.Limit)">Sonraki</button></div></div>
+                <p class="muted small">Açık tutar = satış/güncel devir − ürün iadesi − tahsilat + para iadesi. Devir tutarı son revizyondur; tahsilatlar ilk devir kimliğine bağlıdır. Kapanmış veya müşteri lehine kalan belgeler pozitif açık kalem listesine eklenmez.</p>
+            }
+        </div><footer class="modal-footer">@if (!loading && error is null && result is { Customer.IsActive: true, Customer.Receivable: > 0 }) { <button class="button" @onclick="() => collecting = true">Toplu tahsilat</button> }<button class="button secondary" disabled="@loading" @onclick="Refresh">Kalemleri yenile</button><button class="button" @onclick="() => Closed.InvokeAsync()">Müşteri listesine dön</button></footer>
+        </UiDialog>
+    }
+}
+@code {
+    [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
+    [Parameter] public Guid CustomerId { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private CustomerAgingDetailInfo? result;
+    private bool loading, disposed, collecting;
+    private int offset;
+    private Guid? saleId;
+    private string? error;
+    protected override Task OnInitializedAsync() => Load(0);
+    private Task Refresh() => Load(offset);
+    private async Task BackFromSale() { saleId = null; await Refresh(); }
+    private async Task BackFromCollection() { collecting = false; await Refresh(); }
+    private async Task Load(int nextOffset)
+    {
+        if (loading || disposed || !Membership.IsOwner) return;
+        loading = true; result = null; error = null; offset = nextOffset;
+        try
+        {
+            var response = await Read(nextOffset);
+            if (disposed) return;
+            if (nextOffset > 0 && response.Entries.Count == 0)
+            { nextOffset = response.TotalCount == 0 ? 0 : (response.TotalCount - 1) / 50 * 50; response = await Read(nextOffset); }
+            if (!disposed) { result = response; offset = nextOffset; }
+        }
+        catch (ApiException ex) { if (!disposed) error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private Task<CustomerAgingDetailInfo> Read(int nextOffset) => Api.GetAsync<CustomerAgingDetailInfo>(
+        $"api/v1/tenants/{Membership.TenantId}/reports/customer-receivables/{CustomerId}/items?offset={nextOffset}&limit=50", lifetime.Token);
+    public void Dispose() { disposed = true; result = null; lifetime.Cancel(); lifetime.Dispose(); }
+}

@@ -7,7 +7,7 @@ public sealed record SaleShareResponse(Guid Id, DateTimeOffset CreatedAtUtc, Dat
     string CreatedByName, string Status, string? Path, string? Url);
 public sealed class SaleShareUrls(IConfiguration configuration, SaleShareTokens tokens, TimeProvider clock)
 {
-    private Uri? PublicBase {
+    public Uri? PublicBase {
         get {
             var value = configuration["Sharing:PublicBaseUrl"];
             return Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == "https" && !uri.IsLoopback && string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment) ? uri : null;

@@ -1,0 +1,217 @@
+@implements IDisposable
+@inject ApiClient Api
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Components.SaleDueDateDialog
+
+@if (Membership.IsOwner)
+{
+    @if (collectionCustomer is { } customerId)
+    {
+        <CollectionDialog @key="customerId" TenantId="Membership.TenantId" CustomerId="customerId" Closed="BackFromCollection" />
+    }
+    else if (reminderCustomer is { } reminderId)
+    {
+        <CustomerDebtReminderDialog @key="reminderId" TenantId="Membership.TenantId" CustomerId="reminderId" Closed="BackFromReminder" />
+    }
+    else
+    {
+        <UiDialog Title="Tahsilat çalışma listesi" Class="statement-modal party-modal" Closed="Closed">
+            <div class="modal-body">
+                <form class="statement-filter" @onsubmit="Apply" @onsubmit:preventDefault>
+                    <div class="field">
+                        <label for="work-list-search">Müşteri ara</label>
+                        <input id="work-list-search" type="search" maxlength="200" @bind="search" disabled="@loading" />
+                    </div>
+                    <button class="button" type="submit" disabled="@loading">Göster</button>
+                    <button class="button secondary" type="button" disabled="@loading" @onclick="Refresh">Listeyi yenile</button>
+                </form>
+
+                @if (loading)
+                {
+                    <p role="status">Tahsilat çalışma listesi yükleniyor…</p>
+                }
+                else if (error is not null)
+                {
+                    <p class="form-error" role="alert">@error</p>
+                    <button class="button secondary" type="button" @onclick="Refresh">Yeniden dene</button>
+                }
+                else if (result is { } list)
+                {
+                    <p class="muted small">@Date(list.Today) · Türkiye günü</p>
+                    <div class="filter-tabs work-list-filters" aria-label="Takip kategorileri">
+                        @foreach (var choice in Filters)
+                        {
+                            <button type="button" class="@(appliedFilter == choice.Key ? "active" : "")"
+                                    aria-pressed="@(appliedFilter == choice.Key ? "true" : "false")" @onclick="() => SelectFilter(choice.Key)">
+                                @choice.Label · @FilterCount(list.Counts, choice.Key)
+                            </button>
+                        }
+                    </div>
+                    @if (list.Entries.Count == 0)
+                    {
+                        <p role="status">Bu kapsamda takip işi veya ödeme sözü yok.</p>
+                    }
+                    else
+                    {
+                        <ul class="work-list-entries" aria-label="Tahsilat işleri">
+                            @foreach (var row in list.Entries)
+                            {
+                                <li @key="(row.Kind, row.Id)" class="receipt-line work-list-item">
+                                    <div>
+                                        <strong>@row.CustomerName</strong>
+                                        <p class="muted small">@row.CustomerCode @(!row.IsActive ? "· Pasif" : "")</p>
+                                        <p>@(row.Kind == "Promise" ? "Ödeme sözü" : FollowUpLabel(row.Action)) · @Date(row.DueOn)</p>
+                                        <p class="muted small">@PriorityLabel(row.PriorityReason, row.CompletedAtUtc)</p>
+                                        @if (row.CompletedAtUtc is { } completed)
+                                        {
+                                            <p class="muted small">@Timestamp(completed)</p>
+                                        }
+                                        <p class="customer-work-note">@(row.CompletionNote ?? row.Description)</p>
+                                    </div>
+                                    <div>
+                                        <dl class="details-list">
+                                            <div><dt>Açık alacak</dt><dd>@Money(row.Receivable)</dd></div>
+                                            <div><dt>Geciken alacak</dt><dd>@Money(row.OverdueReceivable)</dd></div>
+                                            @if (row.PromiseAmount is { } amount && row.PaymentProgress is { } payment)
+                                            {
+                                                <div><dt>Söz tutarı</dt><dd>@Money(amount)</dd></div>
+                                                <div><dt>Sözden kalan</dt><dd>@Money(payment.RemainingAmount)</dd></div>
+                                            }
+                                        </dl>
+                                    </div>
+                                    @if (row.IsActive && row.Receivable > 0)
+                                    {
+                                        <div class="work-list-actions">
+                                            <button class="button secondary" type="button" aria-label="@($"{row.CustomerName} için toplu tahsilat")"
+                                                    @onclick="() => collectionCustomer = row.CustomerId">Toplu tahsilat</button>
+                                            <button class="button secondary" type="button" aria-label="@($"{row.CustomerName} için hatırlatma hazırla")"
+                                                    @onclick="() => reminderCustomer = row.CustomerId">Hatırlatma hazırla</button>
+                                        </div>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    }
+                    <div class="statement-pagination">
+                        <span>@list.TotalCount iş · @list.CustomerCount müşteri</span>
+                        <div>
+                            <button class="button secondary compact" type="button" disabled="@(list.Offset == 0)"
+                                    @onclick="() => Load(Math.Max(0, list.Offset - list.Limit))">Önceki</button>
+                            <button class="button secondary compact" type="button" disabled="@(!list.HasMore)"
+                                    @onclick="() => Load(list.Offset + list.Limit)">Sonraki</button>
+                        </div>
+                    </div>
+                }
+            </div>
+            <footer class="modal-footer">
+                <button class="button" type="button" @onclick="() => Closed.InvokeAsync()">Kapat</button>
+            </footer>
+        </UiDialog>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
+    [Parameter] public EventCallback Closed { get; set; }
+
+    private const int PageSize = 25;
+    private static readonly (string Key, string Label)[] Filters =
+    [
+        ("AllOpen", "Tüm açık işler"),
+        ("TodayCalls", "Bugün aranacaklar"),
+        ("OverdueFollowUps", "Geciken takipler"),
+        ("OverduePromises", "Geciken sözler"),
+        ("CompletedFollowUps", "Tamamlanan takipler")
+    ];
+    private readonly CancellationTokenSource lifetime = new();
+    private CustomerWorkListInfo? result;
+    private Guid? collectionCustomer, reminderCustomer;
+    private string search = "", appliedSearch = "", appliedFilter = "AllOpen";
+    private string? error;
+    private int offset;
+    private bool loading, disposed;
+
+    protected override Task OnInitializedAsync() => Load(0);
+
+    private Task Apply()
+    {
+        appliedSearch = search.Trim();
+        return Load(0);
+    }
+
+    private Task SelectFilter(string choice)
+    {
+        appliedFilter = choice;
+        return Load(0);
+    }
+
+    private Task Refresh() => Load(offset);
+
+    private Task BackFromCollection()
+    {
+        collectionCustomer = null;
+        return Refresh();
+    }
+
+    private Task BackFromReminder()
+    {
+        reminderCustomer = null;
+        return Refresh();
+    }
+
+    private async Task Load(int requestedOffset)
+    {
+        if (disposed || loading || !Membership.IsOwner) return;
+        loading = true;
+        result = null;
+        error = null;
+        offset = requestedOffset;
+        var token = lifetime.Token;
+        try
+        {
+            var page = await Read(offset, token);
+            if (disposed) return;
+            if (offset > 0 && page.Entries.Count == 0)
+            {
+                offset = page.TotalCount == 0 ? 0 : (page.TotalCount - 1) / PageSize * PageSize;
+                page = await Read(offset, token);
+            }
+            if (!disposed) result = page;
+        }
+        catch (ApiException ex)
+        {
+            if (!disposed) error = ex.Message;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+
+    private Task<CustomerWorkListInfo> Read(int start, CancellationToken token) =>
+        Api.GetAsync<CustomerWorkListInfo>(
+            $"api/v1/tenants/{Membership.TenantId}/collection-work?filter={appliedFilter}&search={Uri.EscapeDataString(appliedSearch)}&offset={start}&limit={PageSize}", token);
+
+    private static int FilterCount(CustomerWorkCountsInfo counts, string key) => key switch
+    {
+        "TodayCalls" => counts.TodayCalls, "OverdueFollowUps" => counts.OverdueFollowUps,
+        "OverduePromises" => counts.OverduePromises, "CompletedFollowUps" => counts.CompletedFollowUps, _ => counts.OpenItems
+    };
+
+    private static string FollowUpLabel(string? action) => action switch
+    {
+        "Call" => "Telefonla ara", "WhatsApp" => "WhatsApp ile takip et", "Visit" => "Yüz yüze görüş", _ => "Takip"
+    };
+
+    private static string PriorityLabel(string? reason, DateTimeOffset? completed) => reason switch
+    {
+        "OverduePromise" => "Söz günü geçmiş, kalan tutar var", "OverdueFollowUp" => "Takip günü geçmiş",
+        "PromiseDueToday" => "Ödeme sözü bugün", "FollowUpDueToday" => "Takip bugün",
+        "PromiseFulfilled" => "Söz tam karşılandı", _ => completed.HasValue ? "Takip tamamlandı" : "İleri tarihli iş"
+    };
+
+    public void Dispose()
+    {
+        disposed = true;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

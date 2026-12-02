@@ -1,0 +1,107 @@
+@implements IDisposable
+@inject ApiClient Api
+@inject WorkspaceSession Session
+@using static Islek.Web.Components.SaleDetails
+
+@if (CanRead)
+{
+    <section class="panel daily-overview" aria-label="Günlük işletme özeti" aria-busy="@(loading ? "true" : "false")">
+        <header class="panel-heading">
+            <div>
+                <h2>Günlük işletme özeti</h2>
+                <p class="muted small">@(data is { } current ? current.Date.ToString("dd.MM.yyyy", CultureInfo.GetCultureInfo("tr-TR")) + " · Türkiye saati · Kayıtlı işlemler" : "Türkiye saati · Kayıtlı işlemler")</p>
+            </div>
+        </header>
+        @if (loading)
+        {
+            <p role="status">Günlük özet hazırlanıyor…</p>
+        }
+        else if (error is not null)
+        {
+            <p class="form-error" role="alert">@error</p>
+            <button class="button secondary compact" @onclick="Reload">Yeniden dene</button>
+        }
+        else if (data is { } report)
+        {
+            var cards = new (DailyOverviewTarget Target, string Label, decimal Amount, string Note, string Icon, string Color)[]
+            {
+                (DailyOverviewTarget.Sales, "Bugünkü satış", report.SalesNetAmount, "KDV hariç · İskonto sonrası", "receipt", ""),
+                (DailyOverviewTarget.Returns, "Bugünkü satış iadesi", report.ReturnsNetAmount, "KDV hariç · Ürün/hizmet iadesi", "receipt", "peach"),
+                (DailyOverviewTarget.NetSales, "Bugünkü net satış", report.NetSalesAmount, "KDV hariç · Satış eksi satış iadesi", "spark", ""),
+                (DailyOverviewTarget.Collections, "Bugünkü müşteri tahsilatı", report.CustomerCollectionAmount, "Nakit + kart/POS + banka · Para iadeleri düşülmeden", "receipt", "blue"),
+                (DailyOverviewTarget.Outflows, "Bugünkü para çıkışları", report.MoneyOutAmount, "Para iadesi + tedarikçi ödemesi + gider + POS komisyonu", "arrow", "peach")
+            };
+            <div class="daily-overview-grid">
+                @foreach (var card in cards)
+                {
+                    <article class="stat-card daily-summary-card @(card.Amount < 0 ? "is-negative" : "")" aria-label="@card.Label">
+                        <span class="stat-icon @card.Color"><UiIcon Name="@card.Icon" /></span>
+                        <div><p>@card.Label</p><strong>@Money(card.Amount)</strong><small>@card.Note</small><button class="text-button daily-card-link" @onclick="() => Select(report.Date, card.Target)" aria-label="@(card.Label + " ayrıntıları")">Ayrıntıları gör<UiIcon Name="arrow" /></button></div>
+                    </article>
+                }
+            </div>
+            <p class="muted small daily-overview-note">Tahsilat ve para çıkışları kayıtlı ödeme tutarlarıdır. Transfer anaparası dahil değildir; bu özet kâr veya kasa bakiyesi değildir.</p>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public int RefreshVersion { get; set; }
+    [Parameter] public EventCallback<DailyOverviewSelection> Selected { get; set; }
+    private DailyOverviewInfo? data;
+    private CancellationTokenSource? request;
+    private Guid loadedTenant;
+    private int loadedVersion = -1, generation;
+    private bool loading, disposed;
+    private string? error;
+    private bool CanRead => Session.User is not null && Session.Tenant is { IsOwner: true } member && member.TenantId == TenantId;
+    private async Task Select(DateOnly date, DailyOverviewTarget target)
+    {
+        if (!disposed && !loading && CanRead && data?.Date == date)
+            await Selected.InvokeAsync(new(date, target));
+    }
+
+    protected override void OnInitialized() => Session.Changed += SessionChanged;
+    protected override async Task OnParametersSetAsync()
+    {
+        if (disposed) return;
+        if (!CanRead) { Clear(); return; }
+        if (loadedTenant == TenantId && loadedVersion == RefreshVersion) return;
+        loadedTenant = TenantId; loadedVersion = RefreshVersion;
+        await Reload();
+    }
+
+    private async Task Reload()
+    {
+        if (disposed || !CanRead) return;
+        var version = ++generation;
+        request?.Cancel(); request?.Dispose();
+        request = new CancellationTokenSource();
+        var ct = request.Token;
+        data = null; error = null; loading = true;
+        try
+        {
+            var result = await Api.GetAsync<DailyOverviewInfo>($"api/v1/tenants/{TenantId}/reports/daily", ct);
+            if (!disposed && version == generation && CanRead) data = result;
+        }
+        catch (ApiException ex) { if (!disposed && version == generation && CanRead) error = ex.Message; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { if (!disposed && version == generation) loading = false; }
+    }
+
+    private void Clear()
+    {
+        generation++; request?.Cancel(); data = null; error = null; loading = false;
+    }
+    private void SessionChanged()
+    {
+        if (disposed || CanRead) return;
+        Clear(); _ = InvokeAsync(StateHasChanged);
+    }
+    public void Dispose()
+    {
+        disposed = true; Session.Changed -= SessionChanged;
+        Clear(); request?.Dispose();
+    }
+}

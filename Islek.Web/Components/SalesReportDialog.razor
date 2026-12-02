@@ -12,8 +12,8 @@
     else if (data is { } result)
     {
         var t = result.Totals;
-        var cards = new (string Label, decimal Value)[] { ("Net iskonto (KDV hariç)", t.NetDiscountAmount), ("Satış (KDV hariç)", t.SalesNetAmount), ("İade (KDV hariç)", t.ReturnsNetAmount), ("Net satış", t.NetSales), ("Net satış maliyeti", t.NetCost), ("Brüt kâr", t.GrossProfit) };
-        <div class="report-totals">@foreach (var card in cards) { <div><span>@card.Label</span><strong>@Money(card.Value)</strong></div> }<div><span>Brüt kâr marjı</span><strong>@(t.GrossMarginPercent is { } margin ? "%" + Quantity(margin) : "—")</strong></div></div>
+        var cards = new (string Label, decimal Value, DailyOverviewTarget? Metric)[] { ("Net iskonto (KDV hariç)", t.NetDiscountAmount, null), ("Satış (KDV hariç)", t.SalesNetAmount, DailyOverviewTarget.Sales), ("İade (KDV hariç)", t.ReturnsNetAmount, DailyOverviewTarget.Returns), ("Net satış", t.NetSales, DailyOverviewTarget.NetSales), ("Net satış maliyeti", t.NetCost, null), ("Brüt kâr", t.GrossProfit, null) };
+        <div class="report-totals">@foreach (var card in cards) { <div class="@(HighlightedMetric is not null && HighlightedMetric == card.Metric ? "report-total-selected" : "")"><span>@card.Label</span><strong>@Money(card.Value)</strong></div> }<div><span>Brüt kâr marjı</span><strong>@(t.GrossMarginPercent is { } margin ? "%" + Quantity(margin) : "—")</strong></div></div>
         <p class="muted small">Net KDV: @Money(t.NetTax) · KDV dahil net tutar: @Money(t.TotalIncludingTax). Net satış sıfır veya negatifse marj hesaplanmaz.</p>
         <h3>Ürünlere göre satış</h3><p class="muted small">Net miktar azalan sırada. Miktarları ürünün kendi biriminde karşılaştırın.</p>
         @if (result.Products.Count == 0) { <p>Bu tarih aralığında satış veya iade yok.</p> }
@@ -30,6 +30,8 @@
 @code {
     [Parameter] public Guid TenantId { get; set; }
     [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public DateOnly? InitialDate { get; set; }
+    [Parameter] public DailyOverviewTarget? HighlightedMetric { get; set; }
     private readonly CancellationTokenSource lifetime = new();
     private SalesReportInfo? data;
     private DateOnly? from, to, appliedFrom, appliedTo;
@@ -39,8 +41,12 @@
     private static string Quantity(decimal value) => value.ToString("#,0.####", CultureInfo.GetCultureInfo("tr-TR"));
     protected override async Task OnInitializedAsync()
     {
-        try { var today = await Dates.TodayAsync(); if (disposed) return; from = appliedFrom = new(today.Year, today.Month, 1); to = appliedTo = today; }
-        catch (JSException) { error = "Güncel tarih okunamadı. Tarih filtresini kontrol edin."; return; }
+        if (InitialDate is { } day) { from = appliedFrom = day; to = appliedTo = day; }
+        else
+        {
+            try { var today = await Dates.TodayAsync(); if (disposed) return; from = appliedFrom = new(today.Year, today.Month, 1); to = appliedTo = today; }
+            catch (JSException) { error = "Güncel tarih okunamadı. Tarih filtresini kontrol edin."; return; }
+        }
         await Load(0);
     }
     private async Task Filter()

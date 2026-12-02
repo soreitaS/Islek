@@ -1,0 +1,88 @@
+@using System.Globalization
+@using Islek.Infrastructure.Parties
+@model Islek.Api.Modules.Parties.PartyStatementRecipientPage
+@{
+    Layout = null;
+    var statement = Model.Statement;
+    var culture = CultureInfo.GetCultureInfo("tr-TR");
+    var zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul");
+    string Money(decimal value) => value.ToString("N2", culture) + " TL";
+    string Date(DateOnly value) => value.ToString("dd.MM.yyyy", culture);
+    string Timestamp(DateTimeOffset value) => TimeZoneInfo.ConvertTime(value, zone).ToString("dd.MM.yyyy HH:mm", culture);
+    string Movement(StatementEntryType type) => type switch
+    {
+        StatementEntryType.Sale => "Satış", StatementEntryType.Payment => "Tahsilat",
+        StatementEntryType.GoodsReceipt => "Mal girişi", StatementEntryType.SaleReturn => "Satış iadesi",
+        StatementEntryType.SaleRefund => "Para iadesi", StatementEntryType.SupplierPayment => "Tedarikçi ödemesi",
+        StatementEntryType.PurchaseReturn => "Alış iadesi", StatementEntryType.SupplierRefund => "Tedarikçiden para iadesi",
+        StatementEntryType.OpeningBalance => "Cari devir / düzeltme", StatementEntryType.CustomerCollection => "Toplu tahsilat",
+        _ => "Cari hareket"
+    };
+}
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Cari ekstre · @statement.BusinessName</title>
+    <link rel="stylesheet" href="/assets/sale-summary.css">
+</head>
+<body>
+<main class="sale-summary statement-share">
+    <header class="document-header">
+        <p class="business-name">@statement.BusinessName</p>
+        <h1>Cari ekstre</h1>
+        <p>@statement.PartyName</p>
+    </header>
+    <section class="statement-share-balance" aria-labelledby="current-balance">
+        <h2 id="current-balance">Bugünkü bakiye <small>@Date(statement.Today)</small></h2>
+        <strong>@Money(statement.CurrentBalance)</strong>
+        <p>@(statement.CurrentBalance > 0 ? "İşletmeye borcunuz" : statement.CurrentBalance < 0 ? "İşletmeden alacağınız" : "Net bakiye kapalı.")</p>
+        <small>Son hesaplama <time datetime="@statement.CalculatedAtUtc.ToString("O")">@Timestamp(statement.CalculatedAtUtc)</time> (Türkiye saati)</small>
+    </section>
+    <section aria-labelledby="period-heading">
+        <h2 id="period-heading">Dönem özeti</h2>
+        <p>@Date(statement.From) – @Date(statement.To)</p>
+        <dl class="document-info">
+            <div><dt>Açılış bakiyesi</dt><dd>@Money(statement.OpeningBalance)</dd></div>
+            <div><dt>Dönem kapanış bakiyesi</dt><dd>@Money(statement.ClosingBalance)</dd></div>
+            <div><dt>Dönem borç toplamı</dt><dd>@Money(statement.DebitTotal)</dd></div>
+            <div><dt>Dönem alacak toplamı</dt><dd>@Money(statement.CreditTotal)</dd></div>
+        </dl>
+    </section>
+    <section aria-labelledby="movement-heading">
+        <h2 id="movement-heading">Cari hareketleri</h2>
+        @if (statement.Entries.Count == 0)
+        {
+            <p>Bu dönemde hareket yok.</p>
+        }
+        else
+        {
+            <p>Sayfa başı bakiyesi <strong>@Money(statement.PageOpeningBalance)</strong></p>
+            <div class="table-wrap statement-share-table" role="region" tabindex="0" aria-label="Cari hareketleri tablosu">
+                <table>
+                    <thead><tr><th scope="col">Tarih</th><th scope="col">İşlem / belge</th><th scope="col" class="numeric">Borç (+)</th><th scope="col" class="numeric">Alacak (−)</th><th scope="col" class="numeric">Bakiye</th></tr></thead>
+                    <tbody>
+                    @foreach (var entry in statement.Entries)
+                    {
+                        <tr><td>@Date(entry.OperationDate)</td><td>@Movement(entry.Type)<small>@entry.DocumentNumber</small></td>
+                            <td class="numeric">@(entry.Debit == 0 ? "—" : Money(entry.Debit))</td>
+                            <td class="numeric">@(entry.Credit == 0 ? "—" : Money(entry.Credit))</td><td class="numeric">@Money(entry.Balance)</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        }
+        @if (Model.Page > 1 || statement.HasMore)
+        {
+            <nav class="statement-share-pagination" aria-label="Ekstre sayfaları">
+                @if (Model.Page > 1) { <a href="?page=@(Model.Page - 1)" rel="prev">Önceki sayfa</a> }
+                <span aria-current="page">Sayfa @Model.Page</span>
+                @if (statement.HasMore) { <a href="?page=@(Model.Page + 1)" rel="next">Sonraki sayfa</a> }
+            </nav>
+        }
+    </section>
+    <footer class="document-footer">Bağlantı @Timestamp(statement.ExpiresAtUtc) (Türkiye saati) tarihine kadar geçerlidir.</footer>
+</main>
+</body>
+</html>

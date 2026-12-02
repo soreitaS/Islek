@@ -108,8 +108,19 @@ public sealed class PostgresFixture : IAsyncLifetime
             GRANT SELECT, INSERT ON islek.sale_share_links TO {role};
             GRANT SELECT, INSERT ON islek.card_imports TO {role};
             GRANT UPDATE (revoked_at_utc, updated_at_utc) ON islek.sale_share_links TO {role};
+            GRANT SELECT, INSERT ON islek.party_statement_share_links TO {role};
+            GRANT UPDATE (revoked_at_utc, updated_at_utc) ON islek.party_statement_share_links TO {role};
+            GRANT SELECT, INSERT ON islek.party_statement_share_access_logs TO {role};
             GRANT SELECT ON islek.users, public."__EFMigrationsHistory" TO {role};
             GRANT INSERT ON islek.users TO {role};
+            GRANT SELECT, INSERT ON islek.customer_work_states, islek.customer_contacts, islek.customer_payment_promises,
+                islek.customer_promise_revisions, islek.customer_follow_ups, islek.customer_work_commands TO {role};
+            GRANT UPDATE (revision, updated_at_utc) ON islek.customer_work_states TO {role};
+            GRANT SELECT, INSERT ON islek.customer_reminder_attempts TO {role};
+            GRANT UPDATE (user_reported_sent_at_utc, updated_at_utc) ON islek.customer_reminder_attempts TO {role};
+            GRANT UPDATE (current_revision, current_status, updated_at_utc) ON islek.customer_payment_promises TO {role};
+            GRANT UPDATE (follow_up_on, action, instruction, contact_id, promise_id, revision, completed_at_utc,
+                completed_by_user_id, completion_outcome, completion_note, updated_at_utc) ON islek.customer_follow_ups TO {role};
             GRANT USAGE ON SCHEMA identity TO {role};
             GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA identity TO {role};
             GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA identity TO {role};

@@ -10,6 +10,12 @@ Proje başlangıç aşamasında. .NET 10 API, PostgreSQL/EF Core, Identity ile g
 
 Tarih aralığına göre KDV hariç satış, iade, maliyet, brüt kâr ve ürün sıralaması: [Satış raporu](docs/satis-raporu.md).
 
+**Genel bakış → Günlük işletme özeti:** işletme sahibine bugünkü satış, satış iadesi, net satış, müşteri tahsilatı ve para çıkışları gösterilir. Türkiye günü sunucudan alınır; stok/vade kartları korunur. [Günlük özet ve hesaplama rehberi](docs/gunluk-isletme-ozeti.md).
+
+**Genel bakış → Müşteri yaşlandırma:** işletme sahibi müşteri kodu/adı arayabilir, vade grubuna göre filtreleyip sıralayabilir; **Açık kalemler** üzerinden açık satış ve devir borçlarını inceleyebilir. Satırdaki veya ayrıntıdaki **Toplu tahsilat** seçili müşteriyle mevcut tahsilat ekranını açar; dönüşte borçlar yenilenir. Müşteri lehine ve tedarikçi yönündeki bakiyeler ayrı gösterilir. [Yaşlandırma kullanım ve API rehberi](docs/musteri-alacak-yaslandirma.md#14-blazor-listesi-ve-açık-kalem-ayrıntısı).
+
+**A3 tahsilat takibi.** İşletme sahibi cari ayrıntısından temas, ödeme sözü ve takip kaydını yönetebilir. Genel bakıştaki tahsilat çalışma listesi, öncelikli takipleri ve sözlerin gerçek tahsilatlarla karşılanma durumunu gösterir. [Kullanım ve kabul sonuçları](docs/tahsilat-calisma-listesi-ve-odeme-sozu.md#18-a3-senaryo-doğrulaması-ve-paket-kabulü).
+
 Kasa, banka ve POS hesap kartları, tarihli açılış bakiyesi ve kullanıcı izi hazır: [Kasa ve banka rehberi](docs/kasa-banka.md). Tahsilat, tedarikçi ödemesi ve para iadesi hesaplara bağlıdır.
 
 Hesaplar arası para aktarımı ve [POS komisyon gideri](docs/pos-komisyonu.md) hazır: [Hesap transferi](docs/hesap-transferi.md).

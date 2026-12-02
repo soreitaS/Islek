@@ -1,0 +1,257 @@
+@implements IAsyncDisposable
+@inject ApiClient Api
+@inject NavigationManager Navigation
+@inject WorkspaceSession Session
+@inject IJSRuntime JS
+@using System.Net
+@using System.Text.Json
+@using Microsoft.JSInterop
+
+<SaleShareTools Phone="@Party.Phone" Ready="() => toolsReady = true">
+    <div class="modal-body">
+        @if (error is not null) { <p class="form-error" role="alert">@error</p> }
+        @if (notice is not null) { <p class="form-notice" role="status">@notice</p> }
+        @if (loading) { <p role="status">Ekstre bağlantıları yükleniyor…</p> }
+        else if (links is null || !storageReady)
+        {
+            <button type="button" class="button secondary" @onclick="Initialize">Yeniden dene</button>
+        }
+        else
+        {
+            <p>Bağlantıyı alan kişi giriş yapmadan seçili dönemin hareketlerini ve carinin bugünkü net bakiyesini görebilir.</p>
+            @if (!links.PublicBaseConfigured)
+            {
+                <p class="read-only-note">Herkese açık HTTPS yayın adresi tanımlandığında WhatsApp paylaşımı kullanılabilir. Şu anda yerel önizleme ve kopyalama kullanılabilir.</p>
+            }
+            <EditForm Model="form" OnValidSubmit="Create">
+                <fieldset class="blazor-form-fields statement-filter" disabled="@(busy || pending is not null)">
+                    <legend class="sr-only">Paylaşım kapsamı</legend>
+                    <div class="field"><label for="statement-share-from">Başlangıç tarihi</label><InputDate id="statement-share-from" @bind-Value="form.From" required max="@DateInput(today)" /></div>
+                    <div class="field"><label for="statement-share-to">Bitiş tarihi</label><InputDate id="statement-share-to" @bind-Value="form.To" required max="@DateInput(today)" /></div>
+                    <div class="field"><label for="statement-share-days">Bağlantı geçerliliği</label><InputSelect id="statement-share-days" @bind-Value="form.Days"><option value="1">1 gün</option><option value="7">7 gün</option><option value="30">30 gün</option></InputSelect></div>
+                </fieldset>
+                @if (pending is not null) { <p>Önceki isteğin sonucunu aynı işlem anahtarıyla kontrol edebilirsiniz.</p> }
+                <button type="submit" class="button" disabled="@busy">@(pending is null ? "Ekstre bağlantısı oluştur" : "Önceki bağlantıyı doğrula")</button>
+            </EditForm>
+
+            @if (issued is { } link)
+            {
+                <article class="receipt-line statement-share-issued">
+                    <h3>Oluşturulan bağlantı</h3>
+                    <label class="sr-only" for="statement-share-link">Ekstre bağlantısı</label>
+                    <input id="statement-share-link" class="share-link-input" readonly value="@link.Href" />
+                    <div class="work-list-actions">
+                        <button type="button" class="button secondary compact" data-copy disabled="@(!toolsReady || busy)">@(link.Public ? "Bağlantıyı kopyala" : "Yerel bağlantıyı kopyala")</button>
+                        <a class="button secondary compact" href="@link.Href" target="_blank" rel="noopener noreferrer">Önizle</a>
+                        @if (link.Public)
+                        {
+                            <button type="button" class="button secondary compact" data-whatsapp data-message="@($"Cari ekstreniz\n{link.Href}")" disabled="@(!toolsReady || busy)">WhatsApp’ta aç</button>
+                        }
+                    </div>
+                    <p class="muted small">Bağlantı bu ekranda gösterilir. Daha sonra listeden durumunu görebilir veya iptal edebilirsiniz.</p>
+                </article>
+            }
+            <div class="share-link-list" aria-label="Ekstre bağlantıları">
+                @foreach (var entry in links.Entries)
+                {
+                    <article @key="entry.Id">
+                        <strong>@Date(entry.From) – @Date(entry.To)</strong>
+                        <p>@Status(entry.Status) · Son geçerlilik @Timestamp(entry.ExpiresAtUtc) (Türkiye saati)</p>
+                        @if (confirming == entry.Id)
+                        {
+                            <p>Bağlantıyı alan kişiler bu ekstreyi artık açamayacak.</p>
+                            <div class="work-list-actions">
+                                <button type="button" class="button compact" disabled="@busy" @onclick="() => Revoke(entry.Id)">İptali onayla</button>
+                                <button type="button" class="button secondary compact" disabled="@busy" @onclick="() => confirming = null">Vazgeç</button>
+                            </div>
+                        }
+                        else if (entry.Status == "Active")
+                        {
+                            <button type="button" class="button secondary compact" disabled="@busy" @onclick="() => confirming = entry.Id">Bağlantıyı iptal et</button>
+                        }
+                    </article>
+                }
+                @if (links.Entries.Count == 0) { <p>Henüz ekstre bağlantısı yok.</p> }
+            </div>
+            @if (links.Offset > 0 || links.HasMore)
+            {
+                <div class="statement-pagination"><div>
+                    <button type="button" class="button secondary compact" disabled="@(busy || links.Offset == 0)" @onclick="() => Browse(links.Offset - links.Limit)">Önceki</button>
+                    <button type="button" class="button secondary compact" disabled="@(busy || !links.HasMore)" @onclick="() => Browse(links.Offset + links.Limit)">Sonraki</button>
+                </div></div>
+            }
+        }
+        <p data-share-status role="status" aria-live="polite"></p>
+    </div>
+</SaleShareTools>
+<footer class="modal-footer"><button type="button" class="button secondary" disabled="@busy" @onclick="() => Back.InvokeAsync()">Cari ekstreye dön</button></footer>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter, EditorRequired] public PartyInfo Party { get; set; } = default!;
+    [Parameter] public (DateOnly? From, DateOnly? To) Period { get; set; }
+    [Parameter] public EventCallback Back { get; set; }
+    [Parameter] public EventCallback<bool> BusyChanged { get; set; }
+
+    private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul");
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly ShareForm form = new();
+    private DateOnly today;
+    private PartyStatementSharePage? links;
+    private IssuedLink? issued;
+    private Guid? confirming;
+    private IJSObjectReference? storage;
+    private PendingShare? pending;
+    private string? pendingRaw, error, notice;
+    private bool loading, busy, toolsReady, storageReady, disposed;
+    private string Root => $"api/v1/tenants/{TenantId}/parties/{Party.Id}/statement-shares";
+    private string Slot => $"islek.pendingStatementShare.{Session.User!.UserId:D}.{TenantId:D}.{Party.Id:D}";
+
+    private sealed class ShareForm { public DateOnly? From { get; set; } public DateOnly? To { get; set; } public int Days { get; set; } = 7; }
+    private sealed record PendingShare(Guid Key, DateOnly From, DateOnly To, int Days);
+    private sealed record IssuedLink(Guid Id, string Href, bool Public);
+
+    protected override Task OnInitializedAsync()
+    {
+        today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, Zone).DateTime);
+        var end = Period.To ?? today;
+        form.To = end;
+        form.From = Period.From ?? new DateOnly(end.Year, end.Month, 1);
+        return Initialize();
+    }
+
+    private async Task Initialize()
+    {
+        if (loading || disposed) return;
+        loading = true;
+        error = null;
+        try
+        {
+            storage ??= await JS.InvokeAsync<IJSObjectReference>("import", "/js/ui.js");
+            pendingRaw = await storage.InvokeAsync<string?>("readPending", Slot);
+            if (pendingRaw is not null) ReadPending(pendingRaw);
+            storageReady = true;
+            await ReadPage(0);
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is JSException or JsonException) { error = "Bekleyen işlem bilgisi okunamadı. Tarayıcı oturum depolamasını kontrol edip yeniden deneyin."; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+
+    private async Task ReadPage(int offset)
+    {
+        links = await Api.GetAsync<PartyStatementSharePage>($"{Root}?offset={offset}&limit=25", lifetime.Token);
+        confirming = null;
+    }
+
+    private async Task Browse(int offset)
+    {
+        if (busy || loading || disposed) return;
+        loading = true;
+        error = null;
+        try { await ReadPage(offset); }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+
+    private void ReadPending(string raw)
+    {
+        var command = JsonSerializer.Deserialize<PendingShare>(raw, Json);
+        if (command is null || command.Key == Guid.Empty || command.From > command.To || command.Days is not (1 or 7 or 30))
+            throw new JsonException();
+        pending = command;
+        form.From = command.From;
+        form.To = command.To;
+        form.Days = command.Days;
+    }
+
+    private async Task Create()
+    {
+        if (busy || loading || disposed || storage is null) return;
+        error = notice = null;
+        busy = true;
+        await BusyChanged.InvokeAsync(true);
+        try
+        {
+            if (pending is null)
+            {
+                if (form.From is not { } from || form.To is not { } to || from > to || to > today)
+                { error = "Bitiş tarihi Türkiye gününü aşmayan geçerli bir dönem seçin."; return; }
+                if (to.DayNumber - from.DayNumber >= 366) { error = "Ekstre dönemi en fazla 366 takvim günü olabilir."; return; }
+                var proposal = new PendingShare(Guid.NewGuid(), from, to, form.Days);
+                pendingRaw = await storage.InvokeAsync<string>("reservePending", Slot, JsonSerializer.Serialize(proposal, Json));
+                ReadPending(pendingRaw);
+            }
+            var command = pending!;
+            var result = await Api.PostWithKeyAsync<PartyStatementShareResult>(Root, new { command.From, command.To, command.Days }, command.Key);
+            if (result.Link.Id != command.Key) throw new ApiException(0, "Bağlantı sonucu doğrulanamadı.");
+            issued = ShareLink(result);
+            notice = issued is null ? "Önceki bağlantı kaydı bulundu. Paylaşım için bu kaydı iptal edip yeni bir bağlantı oluşturabilirsiniz." : "Ekstre bağlantısı oluşturuldu.";
+            await ClearPending();
+            await ReadPage(0);
+        }
+        catch (ApiException ex)
+        {
+            error = ex.Status is 0 || (int)ex.Status >= 500 ? "İşlem sonucu doğrulanamadı. Önceki bağlantıyı doğrulayabilirsiniz." : ex.Message;
+            if (pending is not null && ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound or HttpStatusCode.Conflict or HttpStatusCode.UnprocessableEntity)
+            {
+                try { await ClearPending(); }
+                catch (JSException storageError) { error = storageError.Message; }
+            }
+        }
+        catch (Exception ex) when (ex is JSException or JsonException) { error = "Bekleyen işlem bilgisi doğrulanamadı. Tarayıcı oturum depolamasını kontrol edin."; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { busy = false; if (!disposed) await BusyChanged.InvokeAsync(false); }
+    }
+
+    private async Task ClearPending()
+    {
+        if (!await storage!.InvokeAsync<bool>("clearPending", Slot, pendingRaw))
+            throw new JSException("Bekleyen işlem bilgisi değişti. Bağlantıları yeniden yükleyin.");
+        pending = null;
+        pendingRaw = null;
+    }
+
+    private IssuedLink? ShareLink(PartyStatementShareResult result)
+    {
+        if (result.Link.Status != "Active" || result.Path is not { Length: > 3 } path || !path.StartsWith("/e/", StringComparison.Ordinal) ||
+            !path[3..].All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) return null;
+        if (Uri.TryCreate(result.Url, UriKind.Absolute, out var publicUri) && publicUri.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(publicUri.UserInfo))
+            return new(result.Link.Id, publicUri.AbsoluteUri, true);
+        return new(result.Link.Id, new Uri(new Uri(Navigation.BaseUri), path).AbsoluteUri, false);
+    }
+
+    private async Task Revoke(Guid id)
+    {
+        if (busy || loading || disposed) return;
+        error = notice = null;
+        busy = true;
+        await BusyChanged.InvokeAsync(true);
+        try
+        {
+            if (issued?.Id == id) issued = null;
+            await Api.DeleteAsync($"{Root}/{id}");
+            notice = "Bağlantı iptal edildi.";
+            await ReadPage(links!.Offset);
+        }
+        catch (ApiException ex) { error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { busy = false; if (!disposed) await BusyChanged.InvokeAsync(false); }
+    }
+
+    private static string Status(string value) => value switch { "Active" => "Aktif", "Expired" => "Süresi dolmuş", "Revoked" => "İptal edilmiş", _ => "Durum alınamadı" };
+    private static string Date(DateOnly day) => day.ToString("dd.MM.yyyy", CultureInfo.GetCultureInfo("tr-TR"));
+    private static string DateInput(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    private static string Timestamp(DateTimeOffset time) => TimeZoneInfo.ConvertTime(time, Zone).ToString("dd.MM.yyyy HH:mm", CultureInfo.GetCultureInfo("tr-TR"));
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        lifetime.Cancel();
+        lifetime.Dispose();
+        if (storage is not null) await storage.DisposeAsync();
+    }
+}

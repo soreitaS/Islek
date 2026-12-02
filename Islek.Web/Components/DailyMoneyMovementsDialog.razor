@@ -1,0 +1,90 @@
+@implements IDisposable
+@inject ApiClient Api
+@using static Islek.Web.Components.SaleDetails
+
+<UiDialog Title="@Title" Description="Seçilen günün kayıtlı para hareketleri" Class="statement-modal" Closed="Closed">
+    <div class="modal-body">
+        <form class="statement-filter" @onsubmit="Filter" @onsubmit:preventDefault>
+            <div class="field"><label for="daily-money-date">İşlem tarihi</label><input id="daily-money-date" type="date" @bind="date" min="2000-01-01" max="2100-12-31" disabled="@loading" /></div>
+            <button class="button" disabled="@loading">Göster</button>
+        </form>
+        <p class="muted small">@(IsCollection ? "Bağımsız satış tahsilatları ve toplu tahsilat belgeleri bir kez gösterilir. Devir borcuna dağıtılan tutarlar toplu tahsilata dahildir. Para iadeleri bu toplamdan düşülmez." : "Müşteriye para iadesi, tedarikçi ödemesi, ödenmiş işletme gideri ve POS komisyonları gösterilir. Transfer anaparası dahil değildir. Bu toplam kâr hesabı değildir.")</p>
+        @if (loading) { <p role="status">Para hareketleri yükleniyor…</p> }
+        else if (error is not null)
+        {
+            <p class="form-error" role="alert">@error</p>
+            <button class="button secondary" @onclick="() => Load(offset)">Yeniden dene</button>
+        }
+        else if (data is { } result)
+        {
+            <div class="statement-totals"><div><span>@Title · @result.Date.ToString("dd.MM.yyyy")</span><strong>@Money(result.TotalAmount)</strong><small>@result.TotalCount kayıt · Bütün sayfaların toplamı</small></div></div>
+            @if (result.Entries.Count == 0) { <p>Bu gün için kayıtlı hareket yok.</p> }
+            else
+            {
+                <div class="table-wrap" tabindex="0" role="region" aria-label="@Title">
+                    <table class="data-table daily-money-table">
+                        <thead><tr><th>Belge</th><th>İşlem</th><th>Tarih</th><th>Cari</th><th>Hesap</th><th>Yöntem</th><th class="align-right">Tutar</th></tr></thead>
+                        <tbody>
+                            @foreach (var row in result.Entries)
+                            {
+                                <tr @key="row"><td>@row.Number</td><td>@SourceName(row.Source)</td><td>@row.OperationDate.ToString("dd.MM.yyyy")</td><td>@(row.PartyName ?? "—")</td><td>@(row.AccountCode ?? "—")</td><td>@MethodName(row.Method)</td><td class="price-cell">@Money(row.Amount)</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <div class="statement-pagination"><span>@result.TotalCount kayıt · @(result.Entries.Count == 0 ? 0 : result.Offset + 1)–@(result.Offset + result.Entries.Count) gösteriliyor</span><div><button class="button secondary compact" disabled="@(result.Offset == 0)" @onclick="() => Load(Math.Max(0, offset - 50))">Önceki</button><button class="button secondary compact" disabled="@(!result.HasMore)" @onclick="() => Load(offset + 50)">Sonraki</button></div></div>
+        }
+    </div>
+    <footer class="modal-footer"><button class="button" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+</UiDialog>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public DateOnly InitialDate { get; set; }
+    [Parameter] public DailyOverviewTarget Target { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private DailyMoneyMovementsInfo? data;
+    private DateOnly? date;
+    private DateOnly appliedDate;
+    private int offset;
+    private bool loading, disposed;
+    private string? error;
+    private bool IsCollection => Target == DailyOverviewTarget.Collections;
+    private string Title => IsCollection ? "Müşteri tahsilatları" : "Para çıkışları";
+    private static string SourceName(string source) => source switch
+    {
+        "SalePayment" => "Satış tahsilatı", "CustomerCollection" => "Toplu tahsilat", "SaleRefund" => "Müşteriye para iadesi",
+        "SupplierPayment" => "Tedarikçiye ödeme", "BusinessExpense" => "İşletme gideri", "PosCommission" => "POS komisyonu", _ => "Para hareketi"
+    };
+    private static string MethodName(string? method) => method switch { "Cash" => "Nakit", "Bank" => "Banka", "Card" => "Kart/POS", _ => "—" };
+    protected override async Task OnInitializedAsync()
+    {
+        date = appliedDate = InitialDate;
+        if (Target is not (DailyOverviewTarget.Collections or DailyOverviewTarget.Outflows) || !FinanceText.Date(date))
+        { error = "Geçerli bir gün ve para hareketi türü seçin."; return; }
+        await Load(0);
+    }
+    private async Task Filter()
+    {
+        if (loading || disposed) return;
+        if (!FinanceText.Date(date)) { error = "Geçerli bir işlem tarihi seçin."; return; }
+        appliedDate = date!.Value; await Load(0);
+    }
+    private async Task Load(int next)
+    {
+        if (loading || disposed) return;
+        loading = true; error = null; data = null; offset = next;
+        try
+        {
+            var kind = IsCollection ? "Collections" : "Outflows";
+            var result = await Api.GetAsync<DailyMoneyMovementsInfo>($"api/v1/tenants/{TenantId}/reports/daily/movements?date={appliedDate:yyyy-MM-dd}&kind={kind}&offset={offset}&limit=50", lifetime.Token);
+            if (!disposed) data = result;
+        }
+        catch (ApiException ex) { if (!disposed) error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    public void Dispose() { disposed = true; lifetime.Cancel(); lifetime.Dispose(); }
+}

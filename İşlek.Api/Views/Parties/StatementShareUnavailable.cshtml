@@ -1,0 +1,17 @@
+@{ Layout = null; }
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Cari ekstre bağlantısı</title>
+    <link rel="stylesheet" href="/assets/sale-summary.css">
+</head>
+<body>
+<main class="sale-summary statement-share">
+    <h1>Cari ekstre görüntülenemiyor.</h1>
+    <p>@(ViewData["Message"] ?? "Bu ekstre bağlantısı kullanılamıyor. İşletmeden yeni bir bağlantı isteyebilirsiniz.")</p>
+    @if (ViewData["PageLink"] is true) { <p><a href="?page=1">İlk sayfaya dön</a></p> }
+</main>
+</body>
+</html>

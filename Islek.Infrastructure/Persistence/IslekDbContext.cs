@@ -17,6 +17,13 @@ public sealed class IslekDbContext : DbContext
 {
     public Guid? CurrentTenantId { get; }
     public Guid? CurrentUserId { get; }
+    public DbSet<CustomerWorkState> CustomerWorkStates => Set<CustomerWorkState>();
+    public DbSet<CustomerContact> CustomerContacts => Set<CustomerContact>();
+    public DbSet<CustomerPaymentPromise> CustomerPaymentPromises => Set<CustomerPaymentPromise>();
+    public DbSet<CustomerPromiseRevision> CustomerPromiseRevisions => Set<CustomerPromiseRevision>();
+    public DbSet<CustomerFollowUp> CustomerFollowUps => Set<CustomerFollowUp>();
+    public DbSet<CustomerWorkCommand> CustomerWorkCommands => Set<CustomerWorkCommand>();
+    public DbSet<CustomerReminderAttempt> CustomerReminderAttempts => Set<CustomerReminderAttempt>();
     public DbSet<PurchaseReturn> PurchaseReturns => Set<PurchaseReturn>();
     public DbSet<PurchaseReturnLine> PurchaseReturnLines => Set<PurchaseReturnLine>();
     public DbSet<PurchaseReturnOutboxEvent> PurchaseReturnOutbox => Set<PurchaseReturnOutboxEvent>();
@@ -55,6 +62,8 @@ public sealed class IslekDbContext : DbContext
     public DbSet<SalePayment> SalePayments => Set<SalePayment>();
     public DbSet<PaymentOutboxEvent> PaymentOutbox => Set<PaymentOutboxEvent>();
     public DbSet<SaleShareLink> SaleShareLinks => Set<SaleShareLink>();
+    public DbSet<PartyStatementShareLink> PartyStatementShareLinks => Set<PartyStatementShareLink>();
+    public DbSet<PartyStatementShareAccessLog> PartyStatementShareAccessLogs => Set<PartyStatementShareAccessLog>();
     public DbSet<SaleDueDateChange> SaleDueDateChanges => Set<SaleDueDateChange>();
     public DbSet<Sale> Sales => Set<Sale>();
     public DbSet<SaleLine> SaleLines => Set<SaleLine>();
@@ -81,6 +90,13 @@ public sealed class IslekDbContext : DbContext
     {
         modelBuilder.HasDefaultSchema("islek");
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(IslekDbContext).Assembly);
+        modelBuilder.Entity<CustomerWorkState>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<CustomerContact>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<CustomerPaymentPromise>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<CustomerPromiseRevision>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<CustomerFollowUp>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<CustomerWorkCommand>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<CustomerReminderAttempt>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<CardImport>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<PurchaseReturn>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<PurchaseReturnLine>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
@@ -112,6 +128,8 @@ public sealed class IslekDbContext : DbContext
         modelBuilder.Entity<SalePayment>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<PaymentOutboxEvent>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<SaleShareLink>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<PartyStatementShareLink>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
+        modelBuilder.Entity<PartyStatementShareAccessLog>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<SaleDueDateChange>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<Sale>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
         modelBuilder.Entity<SaleLine>().HasQueryFilter(x => CurrentTenantId.HasValue && x.TenantId == CurrentTenantId);
@@ -156,9 +174,11 @@ public sealed class IslekDbContext : DbContext
 
         foreach (var entry in changes)
         {
-            if (entry.Entity is SaleShareLink && (entry.State == EntityState.Deleted ||
+            if (entry.Entity is SaleShareLink or PartyStatementShareLink && (entry.State == EntityState.Deleted ||
                 (entry.State == EntityState.Modified && entry.Properties.Any(p => p.IsModified && p.Metadata.Name != nameof(SaleShareLink.RevokedAtUtc)))))
                 throw new InvalidOperationException("Paylaşım kaydında yalnızca iptal zamanı değiştirilebilir.");
+            if (entry.Entity is PartyStatementShareAccessLog && entry.State != EntityState.Added)
+                throw new InvalidOperationException("Erişim kayıtları değiştirilemez veya silinemez.");
             if (entry.Entity is PostedEntity && entry.State != EntityState.Added)
                 throw new InvalidOperationException("Kesinleşmiş belgeler ve hareketler değiştirilemez/silinemez.");
             if (entry.Entity is Tenant tenant && tenant.Id != tenantId)

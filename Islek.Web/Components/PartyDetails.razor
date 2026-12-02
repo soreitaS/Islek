@@ -9,16 +9,33 @@ else if (showOpening && IsOwner)
 {
     <PartyOpeningDialog TenantId="TenantId" PartyId="PartyId" Closed="Closed" />
 }
+else if (showReminderHistory && CanViewWork)
+{
+    <CustomerDebtReminderDialog TenantId="TenantId" CustomerId="PartyId" CustomerName="@(party!.Name)"
+                               HistoryOnly="true" Closed="() => showReminderHistory = false" />
+}
 else
 {
-<UiDialog Title="@(showStatement ? "Cari ekstre" : editing ? "İletişim bilgilerini düzenle" : party?.Name ?? "Cari kartı")" Description="@(editing || showStatement ? $"{party?.Code} · {party?.Name}" : "Cari kartı bilgileri")" Class="@(showStatement ? "statement-modal" : null)" Busy="saving" Closed="Closed">
+<UiDialog Title="@(ViewingWork ? "Tahsilat takibi" : showStatementShares ? "Ekstre paylaşım bağlantıları" : showStatement ? "Cari ekstre" : editing ? "İletişim bilgilerini düzenle" : party?.Name ?? "Cari kartı")" Description="@(ViewingWork || editing || showStatement ? $"{party?.Code} · {party?.Name}" : "Cari kartı bilgileri")" Class="@(ViewingWork || showStatement ? "statement-modal" : null)" Busy="saving" Closed="Closed">
     @if (loading) { <div class="modal-body"><p role="status">Cari bilgileri yükleniyor…</p></div> }
     else if (error is not null) { <div class="modal-body"><p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="Load">Tekrar dene</button></div> }
     else if (party is { } item)
     {
-        @if (showStatement && IsOwner)
+        @if (ViewingWork)
         {
-            <PartyStatementView TenantId="TenantId" PartyId="PartyId" Back="() => showStatement = false" />
+            <CustomerWorkDetails @key="(TenantId, PartyId)" TenantId="TenantId" CustomerId="PartyId"
+                                 Back="() => showWork = false" BusyChanged="value => saving = value" />
+        }
+        else if (showStatementShares && CanShareStatement)
+        {
+            <PartyStatementShareView TenantId="TenantId" Party="item" Period="statementPeriod"
+                                    Back="() => showStatementShares = false" BusyChanged="value => saving = value" />
+        }
+        else if (showStatement && IsOwner)
+        {
+            <PartyStatementView TenantId="TenantId" PartyId="PartyId" InitialPeriod="statementPeriod"
+                                Share="@(CanShareStatement ? EventCallback.Factory.Create<(DateOnly?, DateOnly?)>(this, OpenStatementShares) : default)"
+                                Back="CloseStatement" />
         }
         else if (editing && IsOwner && !item.IsGeneralCustomer)
         {
@@ -30,6 +47,13 @@ else
                 @if (notice is not null) { <p class="form-notice" role="status">@notice</p> }
                 @if (item.IsGeneralCustomer) { <p class="muted small">İsimsiz peşin satışların ortak kartıdır. Kişisel iletişim bilgisi tutulmaz; iadeler ilgili satış belgesinden izlenir.</p> }
                 <dl class="details-list"><div><dt>Cari kodu</dt><dd>@item.Code</dd></div><div><dt>Telefon</dt><dd>@(item.Phone ?? "Belirtilmedi")</dd></div><div><dt>E-posta</dt><dd>@(item.Email ?? "Belirtilmedi")</dd></div><div><dt>Tür</dt><dd>@if (item.IsCustomer) { <span class="badge">Müşteri</span> }@if (item.IsSupplier) { <span class="badge peach">Tedarikçi</span> }</dd></div></dl>
+                @if (CanViewWork)
+                {
+                    <div class="customer-work-entry work-list-actions">
+                        <button type="button" class="button secondary" @onclick="() => showWork = true">Tahsilat takibi</button>
+                        <button type="button" class="button secondary" @onclick="() => showReminderHistory = true">Hatırlatma geçmişi</button>
+                    </div>
+                }
             </div>
             <footer class="modal-footer">@if (IsOwner && item.IsCustomer && !item.IsGeneralCustomer) { <button class="button" @onclick="() => showCollection = true">Toplu tahsilat</button> }@if (IsOwner) { <button class="button secondary" @onclick="() => showStatement = true">Cari ekstre</button> }@if (IsOwner && !item.IsGeneralCustomer) { <button class="button secondary" @onclick="() => showOpening = true">Devir bakiyesi</button><button class="button secondary" @onclick="() => editing = true"><UiIcon Name="person" />İletişim bilgilerini düzenle</button> }<button class="button" @onclick="() => Closed.InvokeAsync()">Tamam</button></footer>
         }
@@ -46,7 +70,19 @@ else
     private readonly CancellationTokenSource lifetime = new();
     private PartyInfo? party;
     private bool loading, saving, editing, showStatement, showOpening, showCollection, disposed;
+    private bool showWork, showReminderHistory;
+    private bool showStatementShares;
+    private (DateOnly? From, DateOnly? To) statementPeriod;
+    private bool CanShareStatement => IsOwner && party is { IsGeneralCustomer: false };
+    private bool CanViewWork => IsOwner && party is { IsCustomer: true, IsGeneralCustomer: false };
+    private bool ViewingWork => showWork && CanViewWork;
     private string? error, notice;
+    private void OpenStatementShares((DateOnly? From, DateOnly? To) period)
+    {
+        statementPeriod = period;
+        showStatementShares = true;
+    }
+    private void CloseStatement() { showStatement = false; statementPeriod = default; }
     protected override Task OnInitializedAsync() => Load();
     private async Task Load()
     {

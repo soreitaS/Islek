@@ -1,8 +1,12 @@
 # İşlek ürün yol haritası
 
-Tarih: **1 Kasım 2026**. Durum: **önerilen geliştirme sırası**; aşağıdaki yeni işler uygulanmadı. Bu belge, Blazor dönüşümü sonrası güncel planı belirler. [24 Ekim planı](gelistirme-yol-haritasi-2026-10-24.md) tarihsel araştırma olarak korunur.
+Plan **1 Kasım 2026’da** oluşturuldu ve **2 Aralık 2026’da** güncellendi. **A1, A2, A3 ve A4 tamamlandı. Sıradaki ana paket A5 maliyet kontrolü ve toplu fiyat yönetimi.** [24 Ekim planı](gelistirme-yol-haritasi-2026-10-24.md)
 
 Adım adım checkbox takibi: [Islek.Tests/roadmap geliştirme listesi](../Islek.Tests/roadmap/README.md).
+
+4 Kasım 2026: A2'nin sorgu/API, Blazor listesi/açık kalem ayrıntısı, mevcut toplu tahsilata geçiş ve [paket kabulü](musteri-alacak-yaslandirma.md#16-a2-senaryoları-ve-paket-kabulü) tamamlandı. Tam paket **336/336 test**, iki A2 Chrome akışı başarılı. A2.1 geçmiş tarih itibarıyla rapor ayrı teslimdir; A3'e geçilebilir.
+
+28 Kasım 2026'da A3 paket kabulü tamamlandı. Söz değişikliği, kısmi tahsilat, borcun kapanması ve iki yetkili kullanıcının eşzamanlı düzenlemesi doğrulandı. 353 .NET/PostgreSQL testi ve iki Chrome akışı geçti. Sıradaki paket A4 güvenli cari ekstre bağlantısı. A2.1 sonraki teslimde ele alınacak. [A3 kabul sonuçları](tahsilat-calisma-listesi-ve-odeme-sozu.md#18-a3-senaryo-doğrulaması-ve-paket-kabulü).
 
 İncelenen yeni kaynak: kullanıcının `Documents/islek-rakip-analizi-ve-strateji.md` dosyasındaki 30 Ekim tarihli analiz. Değerlendirme, mevcut kod ve özellik rehberleriyle karşılaştırıldı; kritik rakip ve platform iddiaları resmî kaynaklardan kontrol edildi. Ücretli rakip denemeleri ve esnaf görüşmeleri bu çalışmanın kapsamında yapılmadı.
 
@@ -53,7 +57,7 @@ Boyutlar takvim taahhüdü değildir: **Küçük** mevcut raporu/ekranı genişl
 | --- | --- | --- | --- | --- |
 | A0 | Pilot kapsamı ve hazır olma koşulları | P0, ilk gerçek veri öncesi | Hedef işletmeler ve yayın kararı | Büyük, parçalara ayrılacak |
 | E0 | E-belge sağlayıcı ve kapsam araştırması | P0, erken araştırma | Hedef mükellef profili | Orta |
-| A1 | Günlük işletme özeti | P1, ilk geliştirme | Mevcut raporlar/hesap hareketleri | Küçük–orta |
+| A1 | Günlük işletme özeti | P1, tamamlandı | [327 test ve Chrome akışlarıyla kabul](gunluk-isletme-ozeti.md#87-a1-son-paket-kabulü) | Küçük–orta |
 | A2 | Müşteri bazlı güncel alacak yaşlandırma | P1 | Açık satış/devir tutarlarının mutabakatı | Orta |
 | A3 | Tahsilat çalışma listesi ve ödeme sözü | P1 | A2 | Orta |
 | A4 | Güvenli cari ekstre bağlantısı | P1 | A2; mevcut paylaşım temeli | Orta |
@@ -95,23 +99,38 @@ Mevcut Genel Bakış tasarımı içinde işletme sahibine bugünün satışını
 
 ### A2 ve A3 — Veresiyeyi günlük iş listesine dönüştürme
 
-- [ ] A2 ilk teslimi **bugünkü** müşteri bazlı açık tutarları gösterir: vadesi gelmemiş, bugün, 1–30, 31–60, 61–90, 90+ gün gecikmiş ve vadesiz. Gecikme satış tarihinden değil vadeden hesaplanır.
-- [ ] Kısmi ödeme ve iadeler doğru kalan tutarı verir; müşteri devir açık kalemleri kapsanır. Vadesi olmayan devirler yaşlandırılmış gibi gösterilmez. Ters yönlü bakiye/avans ve tedarikçi borcu kendiliğinden mahsup edilmez.
-- [ ] Müşteri toplamı = açık kalem toplamı = mevcut borç hesabıyla mutabakat. Liste sayfalansa da genel toplam değişmez. İlk sürümde Owner erişimi; kasiyere diğer satışlar ve finansal toplamlar açılmaz.
-- [ ] A3 görüşme notu, son temas, ödeme sözü tarihi/tutarı, sonraki takip ve manuel tamamlandı kaydı ekler. Ödeme sözü satışın vadesini değiştirmez; gerçekleştiği tahsilatla doğrulanır.
-- [ ] Listeden mevcut toplu tahsilat ekranına geçilir; aynı para için yeni bir kayıt yöntemi kurulmaz. Öncelik sırası gecikme, tutar ve verilen sözle açıklanır.
-- [ ] Hatırlatma güncel bakiyeyle hazırlanır; kopyalama/WhatsApp açma eylemi “gönderildi” sayılmaz. Kullanıcının gönderdiğini işaretlemesi ile sağlayıcı teslim bilgisi ayrı durumlardır.
+- [x] A2 ilk teslimi **bugünkü** müşteri bazlı açık tutarları gösterir: vadesi gelmemiş, bugün, 1–30, 31–60, 61–90, 90+ gün gecikmiş ve vadesiz. Gecikme satış tarihinden değil vadeden hesaplanır. Son grup 91 gün ve üzeridir.
+- [x] Kısmi ödeme ve iadeler doğru kalan tutarı verir; müşteri devir açık kalemleri kapsanır. Vadesi olmayan devirler yaşlandırılmış gibi gösterilmez. Ters yönlü bakiye/avans ve tedarikçi borcu kendiliğinden mahsup edilmez.
+- [x] Müşteri toplamı = açık kalem toplamı = mevcut borç hesabıyla mutabakat. Liste sayfalansa da genel toplam değişmez. İlk sürümde Owner erişimi; kasiyere diğer satışlar ve finansal toplamlar açılmaz.
+- [x] A3 görüşme notu, son temas, ödeme sözü tarihi ve tutarı, sonraki takip ve manuel tamamlandı kaydı ekler. Sözün karşılanması gerçek tahsilatlarla hesaplanır.
+- [x] A2 listesinden ve açık kalem ayrıntısından mevcut toplu tahsilat ekranına seçili müşteriyle geçilir; aynı para için yeni bir kayıt yöntemi kurulmaz.
+- [x] A3 öncelik sırası gecikme, tutar ve verilen sözle açıklanır.
+- [x] Hatırlatma güncel bakiyeyle hazırlanır. WhatsApp'ı açma isteği ve kullanıcının gönderim beyanı ayrı kaydedilir. Sağlayıcı teslim verisi A10 kapsamında alınacak.
 
 **Sonraki teslim:** geçmiş bir tarih itibarıyla yaşlandırma. Önce işlem tarihi/kayıt zamanı ayrımı, vade değişiklikleri, geçmiş devir düzeltmeleri ve sonradan girilen işlemler için yeniden kurma kuralları tasarlanır. Bugünkü kalan tutarı eski tarihe göre gruplamak tarihsel rapor değildir; gerekli geçmiş veri yoksa kapsam açıkça sınırlandırılır.
 
 ### A4 — Güvenli cari ekstre bağlantısı
 
-- [ ] Satış snapshot bağlantısından ayrı olarak tek carinin sınırlandırılmış ekstresi/bakiyesi paylaşılır. Canlı bakiye olduğu, güncelleme zamanı ve tarih kapsamı görünür.
-- [ ] Süre, iptal, tahmin edilemez token, token hash'i, istek sınırı ve erişim kaydı uygulanır. Süreli bağlantı bir erişim yetkisidir; daha hassas portal kapsamı gerekiyorsa ek doğrulama değerlendirilir.
-- [ ] Maliyet, kâr, iç görüşme notları, banka sırları ve diğer cariler dışarı çıkmaz. Public yanıtlar önbelleğe alınmaz; token loglara taşınmaz.
-- [ ] WhatsApp mesajı/bağlantısı mevcut kullanıcı kontrollü paylaşım davranışını kullanır. Online ödeme ilk teslimin zorunlu parçası değildir.
+**A4 paket kabulü 2 Aralık 2026’da tamamlandı.** 361 .NET/PostgreSQL testi, cari ekstre ve satış paylaşımı Chrome akışları, EF model ve Caddy kontrolleri geçti. [A4 son kabulü](guvenli-cari-ekstre-baglantisi.md#11-a4-paket-kabulü).
+
+Canlı ekstreye erişim, cari ve dönem kapsamı, hareketler ve bakiye hesabı belirlendi. Bugünkü bakiye ile dönem kapanışı ayrı gösterilecek. Son hesaplama zamanı Türkiye saatiyle sunulacak. [A4 ekstre kuralları](guvenli-cari-ekstre-baglantisi.md#3-bugünkü-bakiye-ve-son-hesaplama-zamanı).
+
+Süreli bağlantı oluşturma, durum listeleme, iptal ve token doğrulama hazır. [A4 bağlantı yönetimi](guvenli-cari-ekstre-baglantisi.md#4-bağlantı-oluşturma-son-geçerlilik-ve-iptal).
+
+İstek kotası, erişim geçmişi, token maskeleme ve önbellek koruması doğrulandı. [A4 paylaşım erişimi](guvenli-cari-ekstre-baglantisi.md#5-paylaşım-erişimi-ve-log-koruması).
+
+Alıcının görebileceği alanlar belirlendi. Dönem özeti, bugünkü bakiye ve hareketler ayrı bir alıcı veri modeli kullanacak. [A4 alıcı veri sözleşmesi](guvenli-cari-ekstre-baglantisi.md#6-alıcı-veri-sözleşmesi).
+
+Alıcı API’si 366 gün ve 1.000 hareket sınırını, 50 satırlık sayfaları ve izinli alan listesini uygular. [A4 sayfalama](guvenli-cari-ekstre-baglantisi.md#7-paylaşım-sınırları-ve-sayfalama).
+
+- [x] Satış özetinden bağımsız olarak tek carinin sınırlandırılmış ekstresi paylaşılır. Bugünkü bakiye, son hesaplama zamanı ve dönem kapsamı görünür.
+- [x] Süre, iptal, tahmin edilemez token, token özeti, istek sınırı ve erişim kaydı uygulanır. Hassas portal ayrı teslimde doğrulanmış hesap ve çok faktörlü giriş gerektirir. [Erişim kararı](guvenli-cari-ekstre-baglantisi.md#10-hassas-portal-erişimi-kararı)
+- [x] Alıcı veri modeli izinli ekstre alanlarını kullanır. Paylaşım yanıtları önbelleksizdir ve loglarda token maskelenir.
+- [x] WhatsApp yönlendirmesi kullanıcı kontrollü paylaşım akışını kullanır.
 
 ### A5 — Maliyet ve toplu fiyat yönetimi
+
+İlk fiyat önerisi için güncel kayıtlı stok maliyeti, mevcut satış fiyatı ve hedef brüt marjın hesaplama sözleşmesi belirlendi. [A5 fiyat önerisi sözleşmesi](maliyet-ve-toplu-fiyat-yonetimi.md#1-fiyat-önerisi-hesaplama-sözleşmesi).
 
 - [ ] Güncel kayıtlı maliyet, mevcut fiyat, hedef brüt marj ve önerilen fiyat gösterilir. Marj ile maliyet üzerine ekleme yüzdesi karıştırılmaz; KDV esası tutarlıdır.
 - [ ] Kategori/marka/ürün seçiminde eski–yeni fiyat önizlenir; onaydan önce kayıt oluşmaz. Eşzamanlı fiyat değişmişse eski önizleme uygulanmaz.

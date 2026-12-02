@@ -1,6 +1,6 @@
 import { whatsappTextUrl, canShareFile } from '/assets/whatsapp.js';
 const sessions = new Map();
-export function attach(host) {
+export function attach(host, callback) {
     const id=crypto.randomUUID(), s={host,caption:'Satış özeti',phone:null,file:null,url:null,sharing:false,disposed:false};
     const status=text=>{const node=host.querySelector('[data-share-status]');if(node)node.textContent=text;};
     s.click=async event=>{
@@ -15,8 +15,16 @@ export function attach(host) {
         const message=(button.dataset.message||host.querySelector('textarea[data-message]')?.value||s.caption).trim();
         if(!message || message.length>4000){status('1–4000 karakter arasında bir mesaj girin.');return;}
         if(button.hasAttribute('data-whatsapp')) {
+            if (s.opening) return;
+            s.opening = true;
             window.open(whatsappTextUrl(message,s.phone),'_blank','noopener,noreferrer');
-            status('WhatsApp’ta alıcıyı seçip gönderimi tamamlayın.');return;
+            status('WhatsApp’ta alıcıyı seçip gönderimi tamamlayın.');
+            if (callback) {
+                try { await callback.invokeMethodAsync('NotifyWhatsAppRequested', crypto.randomUUID()); }
+                catch { if (!s.disposed) status('Yönlendirme kaydı doğrulanamadı.'); }
+            }
+            s.opening = false;
+            return;
         }
         if(!s.file || s.sharing)return;
         s.sharing=true;

@@ -24,6 +24,90 @@ public sealed class PartyStatementQuery(IslekDbContext db)
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         var party = await db.Parties.AsNoTracking().SingleOrDefaultAsync(x => x.Id == partyId, ct);
         if (party is null) return null;
+        var all = Movements(partyId);
+        var opening = from.HasValue ? await all.Where(x => x.OperationDate < from.Value).SumAsync(x => (decimal?)x.Amount, ct) ?? 0 : 0;
+        var period = all;
+        if (from.HasValue) period = period.Where(x => x.OperationDate >= from.Value);
+        if (to.HasValue) period = period.Where(x => x.OperationDate <= to.Value);
+        var totals = await period.GroupBy(x => 1).Select(g => new
+        {
+            Count = g.Count(), Debit = g.Sum(x => x.Amount > 0 ? x.Amount : 0), Credit = g.Sum(x => x.Amount < 0 ? -x.Amount : 0)
+        }).SingleOrDefaultAsync(ct);
+        var ordered = Order(period);
+        var preceding = offset > 0 ? await ordered.Take(offset).SumAsync(x => (decimal?)x.Amount, ct) ?? 0 : 0;
+        var rows = await ordered.Skip(offset).Take(limit).ToListAsync(ct);
+        var balance = opening + preceding;
+        var entries = rows.Select(x => new StatementEntry(x.MovementId, x.DocumentId, x.DocumentNumber, x.Type,
+            x.OperationDate, x.RecordedAtUtc, x.Reference, x.RelatedSaleNumber, x.RelatedReceiptNumber, x.PaymentMethod is null ? null : Enum.Parse<PaymentMethod>(x.PaymentMethod),
+            x.Amount, Math.Max(0, x.Amount), Math.Max(0, -x.Amount), balance += x.Amount)).ToList();
+        await transaction.CommitAsync(ct);
+        var count = totals?.Count ?? 0; var debit = totals?.Debit ?? 0; var credit = totals?.Credit ?? 0;
+        return new(party.Id, party.Code, party.Name, "TRY", from, to, opening, debit, credit, opening + debit - credit,
+            opening + preceding, count, offset, limit, (long)offset + rows.Count < count, entries);
+    }
+    public async Task CheckPublicMovementLimitAsync(Guid partyId, DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        await CheckPublicMovementLimit(Period(Movements(partyId), from, to), ct);
+    }
+
+    public async Task<PublicPartyStatement?> ReadPublicAsync(Guid partyId, DateOnly from, DateOnly to, DateOnly today,
+        DateTimeOffset calculatedAt, DateTimeOffset expiresAt, int page, CancellationToken ct)
+    {
+        if (!PublicStatementLimits.IncludesPeriod(from, to))
+            throw new PublicStatementLimitException($"Ekstre dönemi en fazla {PublicStatementLimits.MaxDays} takvim günü olabilir.");
+        if (page is < 1 or > PublicStatementLimits.MaxPage)
+            throw new ArgumentOutOfRangeException(nameof(page));
+
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        var party = await db.Parties.AsNoTracking().Where(x => x.Id == partyId && !x.IsGeneralCustomer)
+            .Select(x => x.Name).SingleOrDefaultAsync(ct);
+        var business = await db.Tenants.AsNoTracking().Select(x => x.Name).SingleOrDefaultAsync(ct);
+        if (party is null || business is null) return null;
+
+        var all = Movements(partyId);
+        var period = Period(all, from, to);
+        var count = await CheckPublicMovementLimit(period, ct);
+        var offset = (page - 1) * PublicStatementLimits.PageSize;
+        if (page > 1 && offset >= count) return null;
+
+        var opening = await all.Where(x => x.OperationDate < from).SumAsync(x => (decimal?)x.Amount, ct) ?? 0;
+        var totals = await period.GroupBy(_ => 1).Select(g => new
+        {
+            Debit = g.Sum(x => x.Amount > 0 ? x.Amount : 0), Credit = g.Sum(x => x.Amount < 0 ? -x.Amount : 0)
+        }).SingleOrDefaultAsync(ct);
+        var debit = totals?.Debit ?? 0;
+        var credit = totals?.Credit ?? 0;
+        var closing = opening + debit - credit;
+        var current = to == today ? closing : await all.Where(x => x.OperationDate <= today).SumAsync(x => (decimal?)x.Amount, ct) ?? 0;
+
+        var ordered = Order(period);
+        var preceding = offset == 0 ? 0 : await ordered.Take(offset).SumAsync(x => (decimal?)x.Amount, ct) ?? 0;
+        var rows = await ordered.Skip(offset).Take(PublicStatementLimits.PageSize)
+            .Select(x => new { x.OperationDate, x.Type, x.DocumentNumber, x.Amount }).ToListAsync(ct);
+        var balance = opening + preceding;
+        var entries = rows.Select(x => new PublicStatementEntry(x.OperationDate, x.Type, x.DocumentNumber,
+            Math.Max(0, x.Amount), Math.Max(0, -x.Amount), balance += x.Amount)).ToArray();
+        await transaction.CommitAsync(ct);
+        return new(business, party, "TRY", from, to, expiresAt, opening, debit, credit, closing,
+            today, current, calculatedAt, opening + preceding, offset + entries.Length < count, entries);
+    }
+
+    private static IQueryable<SourceRow> Period(IQueryable<SourceRow> rows, DateOnly from, DateOnly to) =>
+        rows.Where(x => x.OperationDate >= from && x.OperationDate <= to);
+
+    private static IOrderedQueryable<SourceRow> Order(IQueryable<SourceRow> rows) => rows.OrderBy(x => x.OperationDate)
+        .ThenBy(x => x.Type == StatementEntryType.OpeningBalance ? 0 : 1).ThenBy(x => x.RecordedAtUtc).ThenBy(x => x.MovementId);
+
+    private static async Task<int> CheckPublicMovementLimit(IQueryable<SourceRow> period, CancellationToken ct)
+    {
+        var count = await period.Take(PublicStatementLimits.MaxMovements + 1).CountAsync(ct);
+        if (count > PublicStatementLimits.MaxMovements)
+            throw new PublicStatementLimitException($"Paylaşım dönemi {PublicStatementLimits.MaxMovements:N0} hareketi aşıyor. Daha kısa bir dönem seçin.");
+        return count;
+    }
+
+    private IQueryable<SourceRow> Movements(Guid partyId)
+    {
         var movements = db.PartyMovements.AsNoTracking().Where(x => x.PartyId == partyId);
         var sales = from m in movements
             join s in db.Sales.AsNoTracking() on new { m.TenantId, Id = m.SaleId } equals new { s.TenantId, Id = (Guid?)s.Id }
@@ -72,27 +156,9 @@ public sealed class PartyStatementQuery(IslekDbContext db)
             select new SourceRow { MovementId = m.Id, DocumentId = c.Id, DocumentNumber = c.Number, Type = StatementEntryType.CustomerCollection,
                 OperationDate = c.OperationDate, RecordedAtUtc = m.CreatedAtUtc, Reference = c.Reference, Amount = m.Amount,
                 RelatedSaleNumber = null, RelatedReceiptNumber = null, PaymentMethod = c.Method == PaymentMethod.Cash ? "Cash" : c.Method == PaymentMethod.Card ? "Card" : "Bank" };
-        var all = sales.Concat(payments).Concat(receipts).Concat(returns).Concat(refunds).Concat(supplierPayments).Concat(purchaseReturns).Concat(supplierRefunds).Concat(openings).Concat(collections);
-        var opening = from.HasValue ? await all.Where(x => x.OperationDate < from.Value).SumAsync(x => (decimal?)x.Amount, ct) ?? 0 : 0;
-        var period = all;
-        if (from.HasValue) period = period.Where(x => x.OperationDate >= from.Value);
-        if (to.HasValue) period = period.Where(x => x.OperationDate <= to.Value);
-        var totals = await period.GroupBy(x => 1).Select(g => new
-        {
-            Count = g.Count(), Debit = g.Sum(x => x.Amount > 0 ? x.Amount : 0), Credit = g.Sum(x => x.Amount < 0 ? -x.Amount : 0)
-        }).SingleOrDefaultAsync(ct);
-        var ordered = period.OrderBy(x => x.OperationDate).ThenBy(x => x.Type == StatementEntryType.OpeningBalance ? 0 : 1).ThenBy(x => x.RecordedAtUtc).ThenBy(x => x.MovementId);
-        var preceding = offset > 0 ? await ordered.Take(offset).SumAsync(x => (decimal?)x.Amount, ct) ?? 0 : 0;
-        var rows = await ordered.Skip(offset).Take(limit).ToListAsync(ct);
-        var balance = opening + preceding;
-        var entries = rows.Select(x => new StatementEntry(x.MovementId, x.DocumentId, x.DocumentNumber, x.Type,
-            x.OperationDate, x.RecordedAtUtc, x.Reference, x.RelatedSaleNumber, x.RelatedReceiptNumber, x.PaymentMethod is null ? null : Enum.Parse<PaymentMethod>(x.PaymentMethod),
-            x.Amount, Math.Max(0, x.Amount), Math.Max(0, -x.Amount), balance += x.Amount)).ToList();
-        await transaction.CommitAsync(ct);
-        var count = totals?.Count ?? 0; var debit = totals?.Debit ?? 0; var credit = totals?.Credit ?? 0;
-        return new(party.Id, party.Code, party.Name, "TRY", from, to, opening, debit, credit, opening + debit - credit,
-            opening + preceding, count, offset, limit, (long)offset + rows.Count < count, entries);
+        return sales.Concat(payments).Concat(receipts).Concat(returns).Concat(refunds).Concat(supplierPayments).Concat(purchaseReturns).Concat(supplierRefunds).Concat(openings).Concat(collections);
     }
+
     private sealed class SourceRow
     {
         public Guid MovementId { get; init; }

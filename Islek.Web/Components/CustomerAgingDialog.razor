@@ -1,0 +1,91 @@
+@implements IDisposable
+@inject ApiClient Api
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Components.SaleDueDateDialog
+@if (Membership.IsOwner)
+{
+    @if (collectionCustomer is { } collectionId)
+    {
+        <CollectionDialog @key='("aging-collection", collectionId)' TenantId="Membership.TenantId" CustomerId="collectionId" Closed="BackFromCollection" />
+    }
+    else if (selected is { } customerId)
+    {
+        <CustomerAgingDetails @key="customerId" Membership="Membership" CustomerId="customerId" Closed="Back" />
+    }
+    else
+    {
+        <UiDialog Title="Müşteri alacak yaşlandırma" Description="Türkiye günü · Güncel kayıtlı açık borç" Class="statement-modal aging-modal" Closed="Closed">
+        <div class="modal-body">
+            <form class="statement-filter aging-filter" @onsubmit="Apply" @onsubmit:preventDefault>
+                <div class="field"><label for="aging-search">Müşteri ara</label><input id="aging-search" type="search" maxlength="200" placeholder="Müşteri kodu veya adı" @bind="search" disabled="@loading" /></div>
+                <div class="field"><label for="aging-view">Bakiye görünümü</label><select id="aging-view" @bind="view" @bind:after="ViewChanged" disabled="@loading"><option value="OpenReceivables">Açık müşteri alacakları</option><option value="OtherBalances">Yalnız diğer bakiyeler</option></select></div>
+                <div class="field"><label for="aging-filter">Vade grubu</label><select id="aging-filter" @bind="filter" disabled="@(loading || view == "OtherBalances")">@foreach (var item in CustomerAgingText.Filters) { <option value="@item.Key">@item.Value</option> }</select></div>
+                <div class="field"><label for="aging-sort">Sıralama</label><select id="aging-sort" @bind="sort" disabled="@loading"><option value="OverdueAmount">Geciken tutar</option><option value="Receivable">Müşteriden alacak</option><option value="Code">Müşteri kodu</option><option value="Name">Müşteri adı</option></select></div>
+                <div class="field"><label for="aging-direction">Sıralama yönü</label><select id="aging-direction" @bind="descending" disabled="@loading"><option value="true">Azalan</option><option value="false">Artan</option></select></div>
+                <button class="button" disabled="@loading">Göster</button><button class="button secondary" type="button" disabled="@loading" @onclick="Refresh">Listeyi yenile</button>
+            </form>
+            <p class="muted small">İleri işlem tarihli kesinleşmiş kayıtlar güncel bakiyeye dahildir. Tutarlar TRY ve KDV dahildir.</p>
+            <div aria-live="polite">
+            @if (loading) { <p role="status">Müşteri alacakları yükleniyor…</p> }
+            else if (error is not null) { <p class="form-error" role="alert">@error</p><button class="button secondary" @onclick="Refresh">Yeniden dene</button> }
+            else if (result is { } list)
+            {
+                <p>@Date(list.Today) · Türkiye günü · @(list.View == "OtherBalances" ? "Yalnız diğer bakiyeler" : "Açık müşteri alacakları") · @CustomerAgingText.Filters[list.Filter]</p>
+                <CustomerAgingSummary Amounts="list.Totals" Label="Seçili müşteri kapsamının toplamları" />
+                <p class="muted small" data-aging-summary>@list.TotalCount müşteri · Toplamlar arama, görünüm ve vade filtresine uyan tüm müşterileri kapsar; sayfa değişince azalmaz. Vade filtresi müşteri seçer, seçilen müşterinin bütün vade grupları korunur.</p>
+                @if (list.Entries.Count == 0)
+                { <div class="empty-state inline"><h3>Bu kapsamda müşteri yok.</h3><p>Aramayı, bakiye görünümünü veya vade grubunu değiştirebilirsiniz.</p></div> }
+                else
+                {
+                    <div class="table-wrap" tabindex="0" role="region" aria-label="Müşteri yaşlandırma listesi"><table class="data-table aging-table"><thead><tr><th>Müşteri</th><th class="align-right">Müşteriden alacak</th><th class="align-right">Geciken toplam</th>@foreach (var bucket in CustomerAgingText.Buckets(list.Totals)) { <th class="align-right">@bucket.Label</th> }<th>Diğer bakiyeler</th><th><span class="sr-only">İşlem</span></th></tr></thead><tbody>
+                    @foreach (var row in list.Entries)
+                    {
+                        <tr @key="row.CustomerId"><td><strong>@row.Name</strong><small class="receipt-supplier">@row.Code @if (!row.IsActive) { <span class="badge">Pasif</span> }</small></td><td class="price-cell">@Money(row.Receivable)</td><td class="price-cell">@Money(CustomerAgingText.Overdue(row))</td>@foreach (var bucket in CustomerAgingText.Buckets(row)) { <td class="price-cell">@Money(bucket.Amount)</td> }<td><small>Müşteri lehine: @Money(row.CustomerCredit)</small><small class="receipt-supplier">Tedarikçiye borç: @Money(row.SupplierPayable)</small><small class="receipt-supplier">Tedarikçiden alacak: @Money(row.SupplierReceivable)</small></td><td><button class="text-button" aria-label="@($"{row.Code} açık kalemleri")" @onclick="() => selected = row.CustomerId">Açık kalemler<UiIcon Name="arrow" /></button>@if (row.IsActive && row.Receivable > 0) { <button class="text-button" aria-label="@($"{row.Code} toplu tahsilat")" @onclick="() => collectionCustomer = row.CustomerId">Toplu tahsilat</button> }</td></tr>
+                    }
+                    </tbody></table></div>
+                }
+                <div class="statement-pagination"><span>@list.TotalCount müşteri · @(list.Entries.Count == 0 ? 0 : list.Offset + 1)–@(list.Offset + list.Entries.Count) gösteriliyor</span><div><button class="button secondary compact" disabled="@(list.Offset == 0)" @onclick="() => Load(Math.Max(0, list.Offset - list.Limit))">Önceki</button><button class="button secondary compact" disabled="@(!list.HasMore)" @onclick="() => Load(list.Offset + list.Limit)">Sonraki</button></div></div>
+            }
+            </div>
+        </div><footer class="modal-footer"><button class="button" @onclick="() => Closed.InvokeAsync()">Kapat</button></footer>
+        </UiDialog>
+    }
+}
+@code {
+    [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private CustomerAgingPageInfo? result;
+    private string search = "", filter = "All", view = "OpenReceivables", sort = "OverdueAmount";
+    private bool descending = true, loading, disposed;
+    private string? error;
+    private Guid? selected, collectionCustomer;
+    private int offset;
+    private Options applied = new("", "All", "OpenReceivables", "OverdueAmount", true);
+    private sealed record Options(string Search, string Filter, string View, string Sort, bool Descending);
+    protected override Task OnInitializedAsync() => Load(0);
+    private void ViewChanged() { if (view == "OtherBalances") filter = "All"; }
+    private Task Apply() { applied = new(search.Trim(), filter, view, sort, descending); return Load(0); }
+    private Task Refresh() => Load(offset);
+    private async Task Back() { selected = null; await Refresh(); }
+    private async Task BackFromCollection() { collectionCustomer = null; await Refresh(); }
+    private async Task Load(int nextOffset)
+    {
+        if (loading || disposed || !Membership.IsOwner) return;
+        loading = true; result = null; error = null; offset = nextOffset;
+        try
+        {
+            var response = await Read(nextOffset);
+            if (disposed) return;
+            if (nextOffset > 0 && response.Entries.Count == 0)
+            { nextOffset = response.TotalCount == 0 ? 0 : (response.TotalCount - 1) / 50 * 50; response = await Read(nextOffset); }
+            if (!disposed) { result = response; offset = nextOffset; }
+        }
+        catch (ApiException ex) { if (!disposed) error = ex.Message; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+    private Task<CustomerAgingPageInfo> Read(int nextOffset) => Api.GetAsync<CustomerAgingPageInfo>(
+        $"api/v1/tenants/{Membership.TenantId}/reports/customer-receivables?search={Uri.EscapeDataString(applied.Search)}&filter={applied.Filter}&view={applied.View}&sort={applied.Sort}&descending={applied.Descending}&offset={nextOffset}&limit=50", lifetime.Token);
+    public void Dispose() { disposed = true; result = null; lifetime.Cancel(); lifetime.Dispose(); }
+}

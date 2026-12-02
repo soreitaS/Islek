@@ -49,12 +49,20 @@
         else if (!busy) { <button class="button secondary" @onclick="() => Load(requestedOffset)">Yeniden dene</button> }
     </div>
 </div>
-<footer class="modal-footer"><button class="button secondary" @onclick="() => Back.InvokeAsync()">@BackText</button></footer>
+<footer class="modal-footer">
+    <button class="button secondary" @onclick="() => Back.InvokeAsync()">@BackText</button>
+    @if (Share.HasDelegate)
+    {
+        <button class="button" type="button" disabled="@busy" @onclick="() => Share.InvokeAsync((appliedFrom, appliedTo))">Paylaşım bağlantıları</button>
+    }
+</footer>
 
 @code {
     [Parameter] public Guid TenantId { get; set; }
     [Parameter] public Guid PartyId { get; set; }
     [Parameter] public EventCallback Back { get; set; }
+    [Parameter] public EventCallback<(DateOnly? From, DateOnly? To)> Share { get; set; }
+    [Parameter] public (DateOnly? From, DateOnly? To) InitialPeriod { get; set; }
     [Parameter] public string BackText { get; set; } = "Cari detayına dön";
     private readonly CancellationTokenSource lifetime = new();
     private readonly DateFilter dates = new();
@@ -64,7 +72,12 @@
     private int requestedOffset;
     private string? error;
     private sealed class DateFilter { public DateOnly? From { get; set; } public DateOnly? To { get; set; } }
-    protected override Task OnInitializedAsync() => Load(0);
+    protected override Task OnInitializedAsync()
+    {
+        dates.From = appliedFrom = InitialPeriod.From;
+        dates.To = appliedTo = InitialPeriod.To;
+        return Load(0);
+    }
     private string Money(decimal value) => statement?.CurrencyCode == "TRY"
         ? (value < 0 ? "-₺" : "₺") + Math.Abs(value).ToString("#,0.00##", CultureInfo.GetCultureInfo("tr-TR"))
         : value.ToString("#,0.00##", CultureInfo.GetCultureInfo("tr-TR")) + " " + (statement?.CurrencyCode ?? "TRY");

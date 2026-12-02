@@ -84,6 +84,14 @@ dialog[data-kind="product-details"] .modal-footer{flex-wrap:wrap}
 .due-summary-card small,.due-summary-card span { color: var(--muted); }
 .due-summary-card.due-overdue { background: #fff6f1; }
 .receivables-table td { vertical-align: top; }
+.aging-balances{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
+.aging-buckets{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+.aging-table{min-width:1600px}.aging-items-table{min-width:1080px}
+.aging-table td,.aging-items-table td{vertical-align:top}
+.aging-table td:first-child{min-width:180px}.aging-table td:nth-last-child(2){min-width:210px}
+.aging-filter input,.aging-filter select{width:100%;min-width:0}
+.aging-modal .modal-footer{flex-wrap:wrap}.aging-modal h3{overflow-wrap:anywhere}
+@media(max-width:700px){.aging-balances,.aging-buckets{grid-template-columns:1fr 1fr}.aging-filter .field{min-width:100%;width:100%}.aging-balances strong,.aging-buckets strong{overflow-wrap:anywhere}}
 @media(max-width:700px) { .due-overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .receivables-overview { padding: 18px; } .receivables-overview .panel-heading { flex-wrap: wrap; gap: 12px; } }
 .receivables-modal .statement-totals { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .receivables-modal .statement-totals > div { min-width: 0; overflow-wrap: anywhere; }
@@ -127,3 +135,40 @@ dialog[data-kind="product-details"] .modal-footer{flex-wrap:wrap}
 
 .price-memory { padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); overflow-wrap: anywhere; }
 .price-memory p + p { margin-top: 6px; }
+
+.daily-overview { margin-bottom: 24px; padding: 24px; }
+.daily-overview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.daily-summary-card { min-width: 0; align-items: flex-start; }
+.daily-summary-card > div { min-width: 0; }
+.daily-summary-card p { max-width: none; min-height: 0; font-size: 12px; line-height: 1.5; }
+.daily-summary-card strong { font-size: clamp(18px, 1.8vw, 25px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.daily-summary-card small { font-size: 10px; line-height: 1.6; }
+.daily-summary-card.is-negative strong { color: #a54e2d; }
+.daily-overview-note { margin-top: 14px; margin-bottom: 0; line-height: 1.6; }
+.daily-card-link { margin-top: 10px; min-height: 36px; font-size: 11px; }
+.report-totals > .report-total-selected { outline: 2px solid var(--green); outline-offset: -2px; }
+.daily-money-table { min-width: 760px; }
+@media(max-width: 700px) {
+    .daily-overview { padding: 18px; }
+    .daily-overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .daily-summary-card { display: block; }
+    .daily-summary-card:last-child { grid-column: 1 / -1; }
+}
+
+.customer-work-entry { margin-top: 18px; }
+.modal-body .customer-work-entry + section { margin-top: 18px; }
+.customer-work-balances { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.customer-work-current { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 20px 0; }
+.customer-work-current > section { padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
+.customer-work-current h3 { margin-bottom: 12px; }
+.customer-work-history { list-style: none; padding: 0; margin: 12px 0 0; }
+.customer-work-history li { padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.customer-work-note { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.work-list-filters { margin: 12px 0; }
+.work-list-entries { list-style: none; margin: 0; padding: 0; }
+.work-list-item { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 16px; align-items: start; overflow-wrap: anywhere; }
+.work-list-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 700px) {
+    .customer-work-current { grid-template-columns: 1fr; }
+    .work-list-item { grid-template-columns: minmax(0, 1fr); }
+}

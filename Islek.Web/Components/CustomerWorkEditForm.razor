@@ -1,0 +1,233 @@
+@using System.Net
+@using System.Text.Json
+@inject ApiClient Api
+
+<section class="receipt-line" aria-labelledby="work-edit-title">
+    <h3 id="work-edit-title">@Title</h3>
+    @if (error is not null)
+    {
+        <p class="form-error" role="alert">@error</p>
+    }
+    <form @onsubmit="Save" @onsubmit:preventDefault>
+        <fieldset class="blazor-form-fields" disabled="@(saving || stale || pending is not null)">
+            @if (Mode == "EditPromise")
+            {
+                <div class="field">
+                    <label for="work-promise-action">Söz işlemi</label>
+                    <select id="work-promise-action" @bind="promiseAction">
+                        @if (Data.Balance.IsActive && Data.Balance.Receivable > 0)
+                        {
+                            <option value="Corrected">Düzelt</option>
+                            <option value="Rescheduled">Yeni görüşmeyle ertele</option>
+                            <option value="Superseded">Yeni sözle değiştir</option>
+                        }
+                        <option value="Cancelled">İptal et</option>
+                        <option value="Closed">Takipten çıkar</option>
+                    </select>
+                </div>
+            }
+            @if (NeedsContact)
+            {
+                <div class="field">
+                    <label for="work-contacted-at">Temas zamanı (Türkiye)</label>
+                    <input id="work-contacted-at" type="datetime-local" required @bind="contactedAt" />
+                </div>
+                <div class="field">
+                    <label for="work-channel">Temas kanalı</label>
+                    <select id="work-channel" @bind="channel">
+                        <option value="Phone">Telefon</option><option value="WhatsApp">WhatsApp</option>
+                        <option value="InPerson">Yüz yüze</option><option value="Other">Diğer</option>
+                    </select>
+                </div>
+                @if (Mode == "Contact")
+                {
+                    <div class="field">
+                        <label for="work-outcome">Temas sonucu</label>
+                        <select id="work-outcome" @bind="outcome">
+                            <option value="Reached">Görüşüldü</option><option value="NoAnswer">Yanıt yok</option>
+                            <option value="Busy">Meşgul</option><option value="WrongContact">İletişim bilgisi hatalı</option>
+                            <option value="Other">Diğer</option>
+                        </select>
+                    </div>
+                }
+                <div class="field">
+                    <label for="work-contact-note">Görüşme notu</label>
+                    <textarea id="work-contact-note" maxlength="2000" required @bind="note"></textarea>
+                </div>
+            }
+            @if (NeedsAmount)
+            {
+                <div class="field">
+                    <label for="work-promise-amount">Söz tutarı (₺)</label>
+                    <input id="work-promise-amount" type="number" min="0.01" max="1000000000" step="0.01" required @bind="amount" />
+                </div>
+                <div class="field">
+                    <label for="work-promise-day">Ödeme sözü günü</label>
+                    <input id="work-promise-day" type="date" required @bind="day" />
+                </div>
+            }
+            @if (Mode == "PlanFollowUp")
+            {
+                <div class="field">
+                    <label for="work-follow-day">Takip günü</label>
+                    <input id="work-follow-day" type="date" required @bind="day" />
+                </div>
+                <div class="field">
+                    <label for="work-follow-action">Yapılacak iş</label>
+                    <select id="work-follow-action" @bind="followAction">
+                        <option value="Call">Ara</option><option value="WhatsApp">WhatsApp ile takip et</option>
+                        <option value="Visit">Yüz yüze görüş</option><option value="Other">Diğer</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="work-instruction">Talimat</label>
+                    <textarea id="work-instruction" maxlength="500" required @bind="note"></textarea>
+                </div>
+            }
+            @if (Mode == "CompleteFollowUp")
+            {
+                <div class="field">
+                    <label for="work-completion-outcome">Takip sonucu</label>
+                    <select id="work-completion-outcome" @bind="completionOutcome">
+                        <option value="Contacted">Görüşüldü</option><option value="NoAnswer">Yanıt yok</option>
+                        <option value="NoFurtherAction">Başka iş gerekmiyor</option><option value="Other">Diğer</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="work-completion-note">Sonuç notu</label>
+                    <textarea id="work-completion-note" maxlength="500" required @bind="note"></textarea>
+                </div>
+            }
+            @if (Mode != "Contact")
+            {
+                <div class="field">
+                    <label for="work-reason">Gerekçe</label>
+                    <textarea id="work-reason" maxlength="500" required @bind="reason"></textarea>
+                </div>
+            }
+        </fieldset>
+        <div class="work-list-actions customer-work-entry">
+            @if (stale)
+            {
+                <button class="button" type="button" @onclick="Saved">Güncel kaydı yükle</button>
+            }
+            else if (pending is not null && !saving)
+            {
+                <button class="button" type="submit">Aynı kaydı tekrar dene</button>
+            }
+            else
+            {
+                <button class="button" type="submit" disabled="@saving">Kaydet</button>
+            }
+            <button class="button secondary" type="button" disabled="@saving" @onclick="Cancelled">Vazgeç</button>
+        </div>
+    </form>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public CustomerWorkDetailsInfo Data { get; set; } = default!;
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter, EditorRequired] public string Mode { get; set; } = "";
+    [Parameter] public EventCallback Saved { get; set; }
+    [Parameter] public EventCallback Cancelled { get; set; }
+    [Parameter] public EventCallback<bool> BusyChanged { get; set; }
+    private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul");
+    private DateTime contactedAt;
+    private DateOnly day;
+    private decimal? amount;
+    private string note = "", reason = "", channel = "Phone", outcome = "Reached", completionOutcome = "Contacted";
+    private string followAction = "Call", promiseAction = "Corrected";
+    private bool saving, stale;
+    private string? error;
+    private object? pending;
+    private Guid key;
+
+    private bool NeedsContact => Mode is "Contact" or "CreatePromise"
+        || Mode == "EditPromise" && promiseAction is "Rescheduled" or "Superseded";
+    private bool NeedsAmount => Mode == "CreatePromise"
+        || Mode == "EditPromise" && promiseAction is "Corrected" or "Rescheduled" or "Superseded";
+    private string Title => Mode switch
+    {
+        "Contact" => "Temas kaydet", "CreatePromise" => "Ödeme sözü kaydet", "EditPromise" => "Ödeme sözünü düzenle",
+        "CompleteFollowUp" => "Takibi tamamla", _ => Data.OpenFollowUp is null ? "Takip planla" : "Takibi düzenle"
+    };
+
+    protected override void OnInitialized()
+    {
+        contactedAt = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, Zone).DateTime;
+        day = Data.Today;
+        if (Mode == "EditPromise" && Data.ActivePromise is { } promise)
+        {
+            day = promise.Current.PromisedFor;
+            amount = promise.Current.Amount;
+            if (!Data.Balance.IsActive || Data.Balance.Receivable <= 0) promiseAction = "Closed";
+        }
+        if (Mode == "PlanFollowUp" && Data.OpenFollowUp is { } follow)
+        {
+            day = follow.FollowUpOn;
+            followAction = follow.Action;
+            note = follow.Instruction;
+        }
+    }
+
+    private async Task Save()
+    {
+        if (saving || stale) return;
+        if (pending is null)
+        {
+            try { pending = BuildCommand(); }
+            catch (ArgumentException ex) { error = ex.Message; return; }
+            key = Guid.NewGuid();
+        }
+        saving = true;
+        error = null;
+        await BusyChanged.InvokeAsync(true);
+        try
+        {
+            await Api.PostWithKeyAsync<JsonElement>($"api/v1/tenants/{TenantId}/parties/{Data.CustomerId}/collection-work/commands", pending, key);
+            pending = null;
+            await Saved.InvokeAsync();
+        }
+        catch (ApiException ex)
+        {
+            stale = ex.Status == HttpStatusCode.Conflict;
+            if ((int)ex.Status is >= 400 and < 500) pending = null;
+            error = stale ? "Kayıt başka bir oturumda değişti. Devam etmek için güncel kaydı yükleyin."
+                : pending is null ? ex.Message : "Kayıt doğrulanamadı. Aynı komutu tekrar deneyebilirsiniz.";
+        }
+        finally
+        {
+            saving = false;
+            await BusyChanged.InvokeAsync(false);
+        }
+    }
+
+    private object BuildCommand()
+    {
+        object? contact = null, promise = null, followUp = null;
+        if (NeedsContact)
+        {
+            var local = DateTime.SpecifyKind(contactedAt, DateTimeKind.Unspecified);
+            var instant = new DateTimeOffset(local, Zone.GetUtcOffset(local));
+            contact = new { contactedAt = instant.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture),
+                channel, outcome = Mode == "Contact" ? outcome : "Reached", note };
+        }
+        if (Mode is "CreatePromise" or "EditPromise")
+        {
+            var current = Data.ActivePromise;
+            promise = new { action = Mode == "CreatePromise" ? "Created" : promiseAction,
+                id = current?.Id, expectedRevision = current?.Current.Revision ?? 0,
+                amount = NeedsAmount ? amount : null, promisedFor = NeedsAmount ? (DateOnly?)day : null, reason };
+        }
+        if (Mode == "PlanFollowUp")
+        {
+            var current = Data.OpenFollowUp;
+            followUp = new { command = current is null ? "Plan" : "Change", id = current?.Id, expectedRevision = current?.Revision ?? 0,
+                followUpOn = day, action = followAction, instruction = note, reason, contactId = current?.ContactId, promiseId = current?.PromiseId };
+        }
+        if (Mode == "CompleteFollowUp" && Data.OpenFollowUp is { } follow)
+            followUp = new { command = "Complete", id = follow.Id, expectedRevision = follow.Revision,
+                outcome = completionOutcome, completionNote = note, reason };
+        return new { expectedVersion = Data.WorkVersion, contact, promise, followUp };
+    }
+}

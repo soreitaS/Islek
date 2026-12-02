@@ -43,9 +43,21 @@ GRANT SELECT, INSERT ON islek.business_expenses, islek.expense_outbox TO islek_a
 GRANT SELECT, INSERT ON islek.sale_share_links TO islek_app;
 GRANT SELECT, INSERT ON islek.card_imports TO islek_app;
 GRANT UPDATE (revoked_at_utc, updated_at_utc) ON islek.sale_share_links TO islek_app;
+GRANT SELECT, INSERT ON islek.party_statement_share_links TO islek_app;
+GRANT UPDATE (revoked_at_utc, updated_at_utc) ON islek.party_statement_share_links TO islek_app;
+GRANT SELECT, INSERT ON islek.party_statement_share_access_logs TO islek_app;
 
 GRANT SELECT, INSERT ON islek.cash_counts, islek.cash_count_outbox TO islek_app;
 
 GRANT SELECT, INSERT ON islek.party_opening_balances, islek.party_opening_outbox TO islek_app;
 
 GRANT SELECT, INSERT ON islek.customer_collections, islek.collection_allocations, islek.collection_outbox TO islek_app;
+
+GRANT SELECT, INSERT ON islek.customer_work_states, islek.customer_contacts, islek.customer_payment_promises,
+    islek.customer_promise_revisions, islek.customer_follow_ups, islek.customer_work_commands TO islek_app;
+GRANT UPDATE (revision, updated_at_utc) ON islek.customer_work_states TO islek_app;
+GRANT SELECT, INSERT ON islek.customer_reminder_attempts TO islek_app;
+GRANT UPDATE (user_reported_sent_at_utc, updated_at_utc) ON islek.customer_reminder_attempts TO islek_app;
+GRANT UPDATE (current_revision, current_status, updated_at_utc) ON islek.customer_payment_promises TO islek_app;
+GRANT UPDATE (follow_up_on, action, instruction, contact_id, promise_id, revision, completed_at_utc,
+    completed_by_user_id, completion_outcome, completion_note, updated_at_utc) ON islek.customer_follow_ups TO islek_app;

@@ -5,6 +5,8 @@ using Islek.Tests.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Islek.Tests.Identity;
@@ -15,8 +17,10 @@ internal sealed class ApiHarness : IDisposable
     private readonly string _keyPath = Path.Combine(Path.GetTempPath(), "islek-test-keys-" + Guid.NewGuid().ToString("N"));
     public const string Password = "PilotPassword123!";
     private readonly string _environment;
+    public TimeProvider? Clock { get; init; }
 
-    public ApiHarness(PostgresFixture database, string environment = "Development", string? publicBaseUrl = null)
+    public ApiHarness(PostgresFixture database, string environment = "Development", string? publicBaseUrl = null,
+        ILoggerProvider? loggerProvider = null)
     {
         _environment = environment;
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
@@ -28,6 +32,15 @@ internal sealed class ApiHarness : IDisposable
                 ["DataProtection:KeyPath"] = _keyPath,
                 ["Sharing:PublicBaseUrl"] = publicBaseUrl ?? ""
             }));
+            if (Clock is { } clock)
+                builder.ConfigureServices(services => services.AddSingleton(clock));
+            if (loggerProvider is not null)
+                builder.ConfigureLogging(logging =>
+                {
+                    logging.AddProvider(loggerProvider).AddFilter("Microsoft.AspNetCore", LogLevel.Trace);
+                    logging.Services.Configure<LoggerFilterOptions>(options => options.Rules.Add(
+                        new LoggerFilterRule(loggerProvider.GetType().FullName, "Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Trace, null)));
+                });
         });
     }
 

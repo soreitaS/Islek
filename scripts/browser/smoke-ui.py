@@ -19,6 +19,11 @@ BASE = 'http://127.0.0.1:5298'
 
 def run_browser():
     focused = {
+        '--blazor-work-list-collections-only': 'blazor_work_list_collections',
+        '--blazor-customer-work-details-only': 'blazor_customer_work_details',
+        '--blazor-aging-collections-only': 'blazor_aging_collections',
+        '--blazor-customer-aging-only': 'blazor_customer_aging',
+        '--blazor-daily-overview-only': 'blazor_daily_overview',
         '--blazor-members-only': 'blazor_members',
         '--blazor-reports-only': 'blazor_reports',
         '--blazor-expenses-only': 'blazor_expenses',
@@ -29,6 +34,7 @@ def run_browser():
         '--blazor-receipts-only': 'blazor_receipts',
         '--blazor-receivables-only': 'blazor_receivables',
         '--blazor-sharing-only': 'blazor_sharing',
+        '--blazor-statement-shares-only': 'blazor_statement_shares',
         '--blazor-settlement-only': 'blazor_settlement',
     }
     unknown = set(sys.argv[1:]) - set(focused) - {'--blazor-only', '--cutover-only'}

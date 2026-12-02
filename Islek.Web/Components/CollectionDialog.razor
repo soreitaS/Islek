@@ -17,6 +17,8 @@
         @if (loading) { <div class="modal-body"><p role="status">Tahsilat bilgileri yükleniyor…</p></div> }
         else if (pending is { } draft)
         {
+            @if (draft.CustomerId != CustomerId)
+            { <div class="modal-body"><p class="form-notice" role="status">Seçtiğiniz müşteriden farklı bir müşteriye ait bekleyen tahsilat var: <strong>@draft.CustomerName</strong>. Yeni tahsilata başlamadan önce bu kaydın sonucunu kontrol edin. Açık kalemlere döndüğünüzde seçtiğiniz müşteri yeniden açılır.</p></div> }
             <div class="modal-body"><p>Önceki isteğin sonucu henüz doğrulanmadı. Aynı komutu tekrar kontrol etmek tahsilatı ikinci kez oluşturmaz.</p><dl class="details-list"><div><dt>Müşteri</dt><dd>@draft.CustomerName</dd></div><div><dt>Tahsilat tutarı</dt><dd>@Money(draft.Payload.Amount)</dd></div><div><dt>Yöntem</dt><dd>@Method(draft.Payload.Method)</dd></div><div><dt>İşlem tarihi</dt><dd>@draft.Payload.OperationDate.ToString("dd.MM.yyyy")</dd></div><div><dt>Dağıtım</dt><dd>@draft.Payload.Allocations.Count kalem</dd></div><div><dt>Açıklama</dt><dd>@(draft.Payload.Reference ?? "—")</dd></div></dl></div>
             <footer class="modal-footer"><button class="button secondary" disabled="@busy" @onclick="() => Closed.InvokeAsync()">Kapat</button><button class="button" disabled="@busy" @onclick="Retry">@(busy ? "Kontrol ediliyor…" : "Kaydı kontrol et / tekrar dene")</button></footer>
         }
@@ -92,6 +94,7 @@
         loading = true; ready = false; detail = null; history = null; error = readError = null;
         try
         {
+            activeCustomerId = CustomerId;
             pending = await Store.ReadAsync(userId, TenantId);
             if (pending is not null) return;
             party = await Api.GetAsync<PartyInfo>($"api/v1/tenants/{TenantId}/parties/{activeCustomerId}", ct);

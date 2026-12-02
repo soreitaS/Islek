@@ -1,5 +1,35 @@
+# Merge the logging directives into the existing global options block, if any.
+{
+    log default {
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp (?i)^/+(?:ui/+)?(?:e|s|%[46]5|%[57]3)(?:/|%2f).* [redacted-share-uri]
+                request>headers>Referer delete
+                resp_headers>Location regexp (?i)^(?:https?://[^/]+)?/+(?:e|s)(?:/|%2f).* [redacted-share-uri]
+            }
+        }
+    }
+}
+
+(islek_share_privacy_headers) {
+    header @share {
+        >Cache-Control "no-store, no-cache"
+        >Pragma "no-cache"
+        >Referrer-Policy "no-referrer"
+        >X-Robots-Tag "noindex, nofollow, noarchive"
+    }
+}
+
 # Merge this site into the server's Caddy configuration.
 # ISLEK_PUBLIC_HOST is the real DNS name, e.g. islek.example.com.
 {$ISLEK_PUBLIC_HOST} {
+    @share path /e /e/* /s /s/*
+    log_skip @share
+    import islek_share_privacy_headers
     reverse_proxy 127.0.0.1:5080
+    handle_errors {
+        import islek_share_privacy_headers
+        respond "" {err.status_code}
+    }
 }

@@ -1,0 +1,234 @@
+@implements IDisposable
+@inject ApiClient Api
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Components.SaleDueDateDialog
+
+<div class="modal-body" aria-busy="@loading">
+    @if (loading)
+    {
+        <p role="status">Tahsilat takibi yükleniyor…</p>
+    }
+    else if (error is not null)
+    {
+        <p class="form-error" role="alert">@error</p>
+        <button type="button" class="button secondary" @onclick="Refresh">Yeniden dene</button>
+    }
+    else if (details is { } data)
+    {
+        <section aria-label="Güncel müşteri borcu">
+            <h3>Güncel müşteri borcu</h3>
+            <div class="report-totals customer-work-balances">
+                <div><span>Açık alacak</span><strong>@Money(data.Balance.Receivable)</strong></div>
+                <div><span>Geciken alacak</span><strong>@Money(CustomerAgingText.Overdue(data.Balance))</strong></div>
+            </div>
+            @if (data.Balance is { } balance && (balance.CustomerCredit > 0 || balance.SupplierPayable > 0 || balance.SupplierReceivable > 0))
+            {
+                <dl class="details-list">
+                    @if (balance.CustomerCredit > 0) { <div><dt>Müşteri lehine tutar</dt><dd>@Money(balance.CustomerCredit)</dd></div> }
+                    @if (balance.SupplierPayable > 0) { <div><dt>Tedarikçiye borç</dt><dd>@Money(balance.SupplierPayable)</dd></div> }
+                    @if (balance.SupplierReceivable > 0) { <div><dt>Tedarikçiden alacak</dt><dd>@Money(balance.SupplierReceivable)</dd></div> }
+                </dl>
+            }
+            <p class="muted small">@Date(data.Today) · Türkiye günü</p>
+            @if (!data.Balance.IsActive)
+            {
+                <p class="muted small">Pasif müşteri</p>
+            }
+        </section>
+        <div class="customer-work-current">
+            <section aria-label="Ödeme sözü">
+                <h3>Ödeme sözü</h3>
+                @if (data.ActivePromise is { Current: var promise })
+                {
+                    <dl class="details-list">
+                        <div><dt>Söz tutarı</dt><dd>@Money(promise.Amount)</dd></div>
+                        <div><dt>Ödeme sözü günü</dt><dd>@Date(promise.PromisedFor)</dd></div>
+                        @if (data.PaymentProgress is { } progress)
+                        {
+                            <div><dt>Karşılanan tutar</dt><dd>@Money(progress.CoveredAmount)</dd></div>
+                            <div><dt>Sözden kalan tutar</dt><dd>@Money(progress.RemainingAmount)</dd></div>
+                            <div><dt>Tahsilat durumu</dt><dd>@PaymentLabel(progress.Status)</dd></div>
+                        }
+                    </dl>
+                    @if (data.PaymentProgress?.IsOverdue == true)
+                    {
+                        <p class="small"><span class="badge peach">Söz günü geçmiş, kalan tutar var</span></p>
+                    }
+                    <p class="muted small">İlk sözden sonraki müşteri borcu tahsilatlarına göre hesaplanır.</p>
+                }
+                else
+                {
+                    <p class="muted small">Etkin ödeme sözü yok.</p>
+                }
+            </section>
+            <section aria-label="Sonraki takip">
+                <h3>Sonraki takip</h3>
+                @if (data.OpenFollowUp is { } follow)
+                {
+                    <dl class="details-list">
+                        <div><dt>Takip günü</dt><dd>@Date(follow.FollowUpOn)</dd></div>
+                        <div><dt>Yapılacak iş</dt><dd>@FollowUpLabel(follow.Action)</dd></div>
+                    </dl>
+                    <p class="customer-work-note">@follow.Instruction</p>
+                    @if (follow.FollowUpOn < data.Today)
+                    {
+                        <p class="small"><span class="badge peach">Takip günü geçmiş</span></p>
+                    }
+                }
+                else
+                {
+                    <p class="muted small">Açık takip işi yok.</p>
+                }
+                @if (data.LastCompletedFollowUp is { CompletedAtUtc: { } completed } last)
+                {
+                    <h4>Son manuel takip sonucu</h4>
+                    <p class="muted small">@Timestamp(completed) · @CompletionLabel(last.CompletionOutcome)</p>
+                    <p class="customer-work-note">@last.CompletionNote</p>
+                }
+            </section>
+        </div>
+        @if (editMode is { } mode)
+        {
+            <CustomerWorkEditForm @key="mode" TenantId="TenantId" Data="data" Mode="@mode"
+                                  Saved="AfterSave" Cancelled="() => editMode = null" BusyChanged="SetSaving" />
+        }
+        else
+        {
+            <div class="work-list-actions customer-work-entry">
+                @if (data.Balance.IsActive)
+                {
+                    <button type="button" class="button secondary" @onclick='() => editMode = "Contact"'>Temas kaydet</button>
+                    @if (data.ActivePromise is null && data.Balance.Receivable > 0)
+                    {
+                        <button type="button" class="button secondary" @onclick='() => editMode = "CreatePromise"'>Ödeme sözü kaydet</button>
+                    }
+                    <button type="button" class="button secondary" @onclick='() => editMode = "PlanFollowUp"'>
+                        @(data.OpenFollowUp is null ? "Takip planla" : "Takibi düzenle")
+                    </button>
+                    @if (data.OpenFollowUp is not null)
+                    {
+                        <button type="button" class="button secondary" @onclick='() => editMode = "CompleteFollowUp"'>Takibi tamamla</button>
+                    }
+                }
+                @if (data.ActivePromise is not null)
+                {
+                    <button type="button" class="button secondary" @onclick='() => editMode = "EditPromise"'>Ödeme sözünü düzenle</button>
+                }
+            </div>
+        }
+        <section aria-labelledby="customer-work-contacts">
+            <h3 id="customer-work-contacts">Temas geçmişi</h3>
+            @if (data.ContactCount == 0)
+            {
+                <p class="muted small">Henüz temas kaydı yok.</p>
+            }
+            else
+            {
+                <ol class="customer-work-history">
+                    @foreach (var contact in data.Contacts)
+                    {
+                        <li @key="contact.Id">
+                            <strong>@ChannelLabel(contact.Channel) · @OutcomeLabel(contact.Outcome)</strong>
+                            <p class="muted small">@Timestamp(contact.ContactedAtUtc) · @contact.CreatedByName</p>
+                            <p class="customer-work-note">@contact.Note</p>
+                        </li>
+                    }
+                </ol>
+                <div class="statement-pagination">
+                    <span>@(data.Contacts.Count == 0 ? 0 : data.Offset + 1)–@(data.Contacts.Count == 0 ? 0 : data.Offset + data.Contacts.Count) / @data.ContactCount temas</span>
+                    <div>
+                        <button type="button" class="button secondary compact" disabled="@(editMode is not null || data.Offset == 0)"
+                                @onclick="() => Load(Math.Max(0, data.Offset - data.Limit))">Önceki</button>
+                        <button type="button" class="button secondary compact" disabled="@(editMode is not null || !data.HasMore)"
+                                @onclick="() => Load(data.Offset + data.Limit)">Sonraki</button>
+                    </div>
+                </div>
+            }
+        </section>
+    }
+</div>
+<footer class="modal-footer">
+    <button type="button" class="button secondary" disabled="@(loading || editMode is not null)" @onclick="Refresh">Yenile</button>
+    <button type="button" class="button" disabled="@saving" @onclick="() => Back.InvokeAsync()">Cari kartına dön</button>
+</footer>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid CustomerId { get; set; }
+    [Parameter] public EventCallback Back { get; set; }
+    [Parameter] public EventCallback<bool> BusyChanged { get; set; }
+
+    private const int PageSize = 25;
+    private readonly CancellationTokenSource lifetime = new();
+    private CustomerWorkDetailsInfo? details;
+    private string? error;
+    private bool loading, disposed, saving;
+    private string? editMode;
+    private int offset;
+
+    protected override Task OnInitializedAsync() => Load(0);
+    private Task Refresh() => Load(offset);
+    private async Task AfterSave()
+    {
+        editMode = null;
+        await Load(0);
+    }
+
+    private Task SetSaving(bool busy)
+    {
+        saving = busy;
+        return BusyChanged.InvokeAsync(busy);
+    }
+
+    private async Task Load(int requestedOffset)
+    {
+        if (disposed || loading) return;
+        var token = lifetime.Token;
+        loading = true;
+        details = null;
+        error = null;
+        offset = requestedOffset;
+        try
+        {
+            var path = $"api/v1/tenants/{TenantId}/parties/{CustomerId}/collection-work";
+            var result = await Api.GetAsync<CustomerWorkDetailsInfo>($"{path}?offset={offset}&limit={PageSize}", token);
+            if (!disposed) details = result;
+        }
+        catch (ApiException ex)
+        {
+            if (!disposed) error = ex.Message;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+
+    private static string ChannelLabel(string channel) => channel switch
+    {
+        "Phone" => "Telefon", "WhatsApp" => "WhatsApp", "InPerson" => "Yüz yüze", _ => "Diğer"
+    };
+    private static string OutcomeLabel(string outcome) => outcome switch
+    {
+        "Reached" => "Görüşüldü", "NoAnswer" => "Yanıt yok", "Busy" => "Meşgul",
+        "WrongContact" => "İletişim bilgisi hatalı", _ => "Diğer"
+    };
+    private static string FollowUpLabel(string action) => action switch
+    {
+        "Call" => "Ara", "WhatsApp" => "WhatsApp ile takip et", "Visit" => "Yüz yüze görüş", _ => "Diğer"
+    };
+    private static string PaymentLabel(string status) => status switch
+    {
+        "Fulfilled" => "Tam karşılandı", "PartiallyPaid" => "Kısmen karşılandı", "Unpaid" => "Tahsilatla karşılanmadı",
+        _ => "Durum alınamadı"
+    };
+    private static string CompletionLabel(string? outcome) => outcome switch
+    {
+        "Contacted" => "Görüşüldü", "NoAnswer" => "Yanıt yok", "NoFurtherAction" => "Başka iş gerekmiyor", _ => "Diğer"
+    };
+
+    public void Dispose()
+    {
+        disposed = true;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

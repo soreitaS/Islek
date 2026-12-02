@@ -7,16 +7,30 @@
 <div class="page-heading"><div><h1>Merhaba, @(Session.User?.DisplayName.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault())<UiIcon Name="spark" /></h1><p>İşletmene bir göz atalım. Bugün de işlerin yolunda olsun.</p></div><button class="icon-button" @onclick="Load" aria-label="Verileri yenile" disabled="@loading"><UiIcon Name="refresh" /></button></div>
 <section class="welcome-panel" aria-label="Çalışma alanına hoş geldin"><div class="welcome-copy"><div class="welcome-label">HER ŞEY BİR ADIMLA BAŞLAR.</div><h2>@if (Membership.IsOwner) { <span>Düzenli bir işletme,<br />daha rahat bir iş günü.</span> } else { <span>İşin için gerekenler,<br />elinin altında.</span> }</h2><p>@(Membership.IsOwner ? "Ürünlerini ve carilerini ekle, çalışma alanını kendine göre hazırla." : "İşletmenin ürünlerini ve carilerini buradan takip edebilirsin.")</p><div class="welcome-actions">@if (Membership.IsOwner) { <button class="button" @onclick='() => modal = "product-create"'><UiIcon Name="plus" />Ürün ekle</button><button class="button secondary" @onclick='() => modal = "party-create"'><UiIcon Name="plus" />Cari ekle</button> } else if (CanSell) { <button class="button" @onclick="() => OpenSale(null, false)"><UiIcon Name="plus" />Yeni satış</button> } else { <button class="button" @onclick="GoProducts">Ürünleri gör<UiIcon Name="arrow" /></button> }</div></div><div class="welcome-art" aria-hidden="true"><span class="welcome-box"><UiIcon Name="box" /></span><span class="welcome-slip"><UiIcon Name="receipt" /></span><UiIcon Name="spark" Class="welcome-spark" /></div></section>
 <section class="stats-grid" aria-label="Kart özeti">
-    @foreach (var stat in new[] { ("Listelenen ürünler", products.Count, "box", ""), ("Listelenen müşteriler", parties.Count(x => x.IsCustomer), "contacts", "blue"), ("Listelenen tedarikçiler", parties.Count(x => x.IsSupplier), "truck", "peach") })
+    @foreach (var stat in new[] { ("Ürün kartları", counts?.ProductCount ?? 0, "box", ""), ("Müşteri kartları", counts?.CustomerCount ?? 0, "contacts", "blue"), ("Tedarikçi kartları", counts?.SupplierCount ?? 0, "truck", "peach") })
     {
-        <article class="stat-card"><span class="stat-icon @stat.Item4"><UiIcon Name="@stat.Item3" /></span><div><p>@stat.Item1</p><strong>@(ready ? stat.Item2.ToString(CultureInfo.GetCultureInfo("tr-TR")) : "—")</strong><small>@(ready ? "Kayıtlı kart" : "Yükleniyor")</small></div></article>
+        <article class="stat-card" aria-label="@stat.Item1"><span class="stat-icon @stat.Item4"><UiIcon Name="@stat.Item3" /></span><div><p>@stat.Item1</p><strong>@(ready ? stat.Item2.ToString(CultureInfo.GetCultureInfo("tr-TR")) : "—")</strong><small>@(ready ? "Tüm kayıtlı kartlar" : loading ? "Yükleniyor" : "Yüklenemedi")</small></div></article>
     }
 </section>
 @if (ready)
 {
-    <p class="muted small">Kart özeti ilk 100 ürün ve ilk 100 cari kaydını gösterir.</p>
+    <p class="muted small">Adetler tüm kayıtlı kartları kapsar. Bir cari hem müşteri hem tedarikçi olabilir.</p>
+}
+@if (Membership.IsOwner)
+{
+    <DailyOverviewCards @key="Membership.TenantId" TenantId="Membership.TenantId" RefreshVersion="overviewVersion" Selected="OpenDaily" />
+}
+@if (ready)
+{
     @if (Membership.IsOwner)
     {
+        <section class="panel report-entry">
+            <div><h2>Müşteri alacakları</h2><p class="muted">Alacakları, ödeme sözlerini ve takip işlerini incele.</p></div>
+            <div class="heading-actions">
+                <button class="button secondary" @onclick='() => modal = "customer-aging"'><UiIcon Name="contacts" />Müşteri yaşlandırma</button>
+                <button class="button secondary" @onclick='() => modal = "customer-work"'><UiIcon Name="receipt" />Tahsilat çalışma listesi</button>
+            </div>
+        </section>
         <section class="panel report-entry"><div><h2>Satış ve kârlılık</h2><p class="muted">Satışlarını, iadelerini ve ürün maliyetlerini birlikte incele.</p></div><div class="heading-actions"><button class="button secondary" @onclick='() => modal = "sales-report"'><UiIcon Name="receipt" />Satış raporu</button><button class="button secondary" @onclick='() => modal = "profitability"'><UiIcon Name="receipt" />Dönem özeti</button></div></section>
         @if (receivables is { } due)
         {
@@ -40,15 +54,19 @@ else
         @if (loading) { <p role="status">Kartların yükleniyor…</p> }
         else if (products.Count == 0) { <div class="empty-state inline"><div class="empty-icon"><UiIcon Name="box" /></div><h3>İlk ürününle başlayalım.</h3><p>@(Membership.IsOwner ? "Ürün kartlarını ekledikçe burada bir arada göreceksin." : "İşletme sahibi ürün eklediğinde burada görebilirsin.")</p>@if (Membership.IsOwner) { <button class="button soft compact" @onclick='() => modal = "product-create"'><UiIcon Name="plus" />İlk ürünü ekle</button> }</div> }
         else { @foreach (var p in products.Take(5)) { <div class="mini-product" @key="p.Id"><span class="product-avatar @(p.Kind == "Service" ? "service" : "")" aria-hidden="true"><UiIcon Name="@(p.Kind == "Service" ? "spark" : "box")" /></span><div class="product-info"><strong>@p.Name</strong><small>@p.Sku</small></div><div class="product-amount">@Money(p.UnitPrice)<small>@(p.PriceMode == "TaxInclusive" ? "KDV dahil" : "KDV hariç")</small></div></div> } }
-    </section><aside class="panel checklist"><p class="eyebrow">GÜZEL BİR BAŞLANGIÇ</p><h2>İşletmeni hazırlayalım.</h2><p class="checklist-description">Küçük adımlar, daha düzenli bir çalışma alanı.</p><div class="progress-bar" aria-label="@($"{(ready ? 1 + (products.Count > 0 ? 1 : 0) + (parties.Count > 0 ? 1 : 0) : 1)}/3 adım tamamlandı")">@foreach (var done in new[] { true, products.Count > 0, parties.Count > 0 }) { <span class="@(ready && done ? "done" : "")"></span> }</div>
-        @for (var i = 0; i < 3; i++) { var done = ready && (i == 0 || (i == 1 ? products.Count > 0 : parties.Count > 0)); <div class="check-step @(done ? "done" : "")"><span class="step-dot">@if (done) { <UiIcon Name="check" /> } else { @(i + 1) }</span>@(new[] { "İşletmeni oluştur", "İlk ürününü ekle", "İlk carini ekle" }[i])</div> }
+    </section><aside class="panel checklist"><p class="eyebrow">GÜZEL BİR BAŞLANGIÇ</p><h2>İşletmeni hazırlayalım.</h2><p class="checklist-description">Küçük adımlar, daha düzenli bir çalışma alanı.</p><div class="progress-bar" aria-label="@($"{(ready ? 1 + (counts?.ProductCount > 0 ? 1 : 0) + (counts?.PartyCount > 0 ? 1 : 0) : 1)}/3 adım tamamlandı")">@foreach (var done in new[] { true, counts?.ProductCount > 0, counts?.PartyCount > 0 }) { <span class="@(ready && done ? "done" : "")"></span> }</div>
+        @for (var i = 0; i < 3; i++) { var done = ready && (i == 0 || (i == 1 ? counts?.ProductCount > 0 : counts?.PartyCount > 0)); <div class="check-step @(done ? "done" : "")"><span class="step-dot">@if (done) { <UiIcon Name="check" /> } else { @(i + 1) }</span>@(new[] { "İşletmeni oluştur", "İlk ürününü ekle", "İlk carini ekle" }[i])</div> }
         <p class="next-step">@(Membership.IsOwner ? "Hazır olduğunda ekibini de çalışma alanına ekleyebilirsin." : "Yeni kart eklemek için işletme sahibinle görüşebilirsin.")</p>
     </aside></div>
 }
 @if (modal == "product-create" && Membership.IsOwner) { <ProductCreateForm TenantId="Membership.TenantId" Closed="Close" Saved="ProductCreated" /> }
 else if (modal == "party-create" && Membership.IsOwner) { <PartyCreateForm TenantId="Membership.TenantId" Closed="Close" Saved="PartyCreated" /> }
 else if (modal == "sales-report" && Membership.IsOwner) { <SalesReportDialog TenantId="Membership.TenantId" Closed="Close" /> }
+else if (modal == "daily-sales" && Membership.IsOwner) { <SalesReportDialog @key="dailySelection" TenantId="Membership.TenantId" InitialDate="dailySelection!.Date" HighlightedMetric="dailySelection.Target" Closed="Close" /> }
+else if (modal == "daily-money" && Membership.IsOwner) { <DailyMoneyMovementsDialog @key="dailySelection" TenantId="Membership.TenantId" InitialDate="dailySelection!.Date" Target="dailySelection.Target" Closed="Close" /> }
 else if (modal == "profitability" && Membership.IsOwner) { <ProfitabilityDialog TenantId="Membership.TenantId" Closed="Close" /> }
+else if (modal == "customer-aging" && Membership.IsOwner) { <CustomerAgingDialog @key='("customer-aging", Membership.TenantId)' Membership="Membership" Closed="Close" /> }
+else if (modal == "customer-work" && Membership.IsOwner) { <CustomerWorkListDialog @key='("customer-work", Membership.TenantId)' Membership="Membership" Closed="Close" /> }
 else if (modal == "receivables" && Membership.IsOwner) { <SaleReceivablesDialog Membership="Membership" InitialFilter="@dueFilter" Closed="Close" Changed="Load" Repeated="id => OpenSale(id, false)" /> }
 else if (modal == "alerts") { <StockAlertsDialog TenantId="Membership.TenantId" InitialFilter="@alertFilter" Closed="Close" ProductSelected="OpenProduct" /> }
 else if (modal == "product-details") { <ProductDetails TenantId="Membership.TenantId" ProductId="selected" IsOwner="Membership.IsOwner" Closed="Close" Changed="ProductChanged" /> }
@@ -59,10 +77,12 @@ else if (modal == "sale-details" && CanSell) { <SaleDetails TenantId="Membership
     [Parameter, EditorRequired] public MembershipInfo Membership { get; set; } = default!;
     private readonly CancellationTokenSource lifetime = new();
     private List<ProductInfo> products = [];
-    private List<PartyInfo> parties = [];
+    private OverviewCardCountsInfo? counts;
     private StockAlertsInfo? alerts;
     private SaleReceivables? receivables;
     private bool loading, ready, disposed, fresh;
+    private int overviewVersion;
+    private DailyOverviewSelection? dailySelection;
     private Guid selected, formKey = Guid.NewGuid();
     private Guid? draftId;
     private string? error, modal;
@@ -71,6 +91,12 @@ else if (modal == "sale-details" && CanSell) { <SaleDetails TenantId="Membership
     private static string Quantity(decimal value) => value.ToString("#,0.####", CultureInfo.GetCultureInfo("tr-TR"));
     protected override Task OnInitializedAsync() => Load();
     private void GoProducts() => Navigation.NavigateTo("/products");
+    private void OpenDaily(DailyOverviewSelection selection)
+    {
+        if (!Membership.IsOwner) return;
+        dailySelection = selection;
+        modal = selection.Target is DailyOverviewTarget.Collections or DailyOverviewTarget.Outflows ? "daily-money" : "daily-sales";
+    }
     private void OpenAlerts(string filter) { alertFilter = filter; modal = "alerts"; }
     private void OpenReceivables(string filter) { dueFilter = filter; modal = "receivables"; }
     private void OpenProduct(Guid id) { selected = id; modal = "product-details"; }
@@ -84,18 +110,19 @@ else if (modal == "sale-details" && CanSell) { <SaleDetails TenantId="Membership
     private async Task Load()
     {
         if (loading || disposed) return;
-        loading = true; ready = false; error = null; products = []; parties = []; alerts = null; receivables = null;
+        loading = true; ready = false; error = null; products = []; counts = null; alerts = null; receivables = null;
+        overviewVersion++;
         var ct = lifetime.Token;
         try
         {
             var root = $"api/v1/tenants/{Membership.TenantId}";
-            var p = Api.GetAsync<List<ProductInfo>>($"{root}/products?limit=100", ct);
-            var a = Api.GetAsync<List<PartyInfo>>($"{root}/parties?limit=100", ct);
+            var p = Api.GetAsync<List<ProductInfo>>($"{root}/products?limit=5", ct);
+            var a = Api.GetAsync<OverviewCardCountsInfo>($"{root}/overview/card-counts", ct);
             var s = Api.GetAsync<StockAlertsInfo>($"{root}/products/stock-alerts?limit=5", ct);
             async Task<SaleReceivables?> ReadReceivables() => Membership.IsOwner ? await Api.GetAsync<SaleReceivables>($"{root}/sales/receivables?limit=5", ct) : null;
             var r = ReadReceivables();
             await Task.WhenAll(p, a, s, r); if (disposed) return;
-            products = await p; parties = await a; alerts = await s; receivables = await r; ready = true;
+            products = await p; counts = await a; alerts = await s; receivables = await r; ready = true;
         }
         catch (ApiException ex) { error = ex.Message; }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

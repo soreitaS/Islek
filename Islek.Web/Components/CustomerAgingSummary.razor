@@ -1,0 +1,17 @@
+@using static Islek.Web.Components.SaleDetails
+<div class="report-totals aging-balances" aria-label="@Label">
+    @foreach (var item in new[] { ("Müşteriden alacak", Amounts.Receivable), ("Müşteri lehine tutar", Amounts.CustomerCredit),
+        ("Tedarikçiye borç", Amounts.SupplierPayable), ("Tedarikçiden alacak", Amounts.SupplierReceivable) })
+    {
+        <div><span>@item.Item1</span><strong>@Money(item.Item2)</strong></div>
+    }
+</div>
+<div class="statement-totals aging-buckets" aria-label="Vade grupları">
+    @foreach (var bucket in CustomerAgingText.Buckets(Amounts))
+    { <div><small>@bucket.Label</small><strong>@Money(bucket.Amount)</strong></div> }
+</div>
+<p class="muted small">Yalnız müşteriden alacak vade gruplarına ayrılır. Müşteri lehine tutar ve tedarikçi bakiyeleri otomatik mahsup edilmez.</p>
+@code {
+    [Parameter, EditorRequired] public CustomerAgingAmounts Amounts { get; set; } = default!;
+    [Parameter] public string Label { get; set; } = "Ayrı bakiye yönleri";
+}

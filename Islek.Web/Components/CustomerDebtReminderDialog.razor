@@ -1,0 +1,199 @@
+@implements IDisposable
+@inject ApiClient Api
+@using static Islek.Web.Components.SaleDetails
+@using static Islek.Web.Components.SaleDueDateDialog
+
+<UiDialog Title="@(HistoryOnly ? "Hatırlatma geçmişi" : "Borç hatırlatması")" Description="@(result?.CustomerName ?? CustomerName)" Class="reminder-modal party-modal" Busy="tracking" Closed="Closed">
+    @if (result is { Message: not null } reminder)
+    {
+        <SaleShareTools Phone="@reminder.Phone" Ready="() => toolsReady = true" WhatsAppRequested="RecordOpen">
+            <div class="modal-body">
+                <dl class="details-list">
+                    <div><dt>Açık borç</dt><dd>@Money(reminder.Receivable)</dd></div>
+                    <div><dt>Gecikmiş borç</dt><dd>@Money(reminder.OverdueReceivable)</dd></div>
+                    <div><dt>Hazırlanma zamanı</dt><dd>@Timestamp(reminder.PreparedAtUtc)</dd></div>
+                </dl>
+                <div class="field customer-work-entry">
+                    <label for="customer-debt-message">Hatırlatma mesajı</label>
+                    <textarea id="customer-debt-message" data-message maxlength="4000" rows="7"
+                              @bind="message" @bind:event="oninput"></textarea>
+                </div>
+                <p class="muted small">@(reminder.Phone is { } phone ? $"Alıcı numarası {phone}. Gönderimi WhatsApp’ta tamamlayın." : "Alıcıyı WhatsApp’ta seçip gönderimi tamamlayın.")</p>
+                <p data-share-status role="status" aria-live="polite"></p>
+            </div>
+            <footer class="modal-footer">
+                <button type="button" class="button secondary" disabled="@tracking" @onclick="Load">Güncel borçla yeniden hazırla</button>
+                <button type="button" class="button secondary" data-copy disabled="@(!CanShare)">Mesajı kopyala</button>
+                <button type="button" class="button" data-whatsapp disabled="@(!CanShare)">WhatsApp’ta aç</button>
+                <button type="button" class="button secondary" disabled="@tracking" @onclick="() => Closed.InvokeAsync()">Kapat</button>
+            </footer>
+        </SaleShareTools>
+    }
+    else if (!HistoryOnly)
+    {
+        <div class="modal-body">
+            @if (loading)
+            {
+                <p role="status">Güncel borç okunuyor…</p>
+            }
+            else if (error is not null)
+            {
+                <p class="form-error" role="alert">@error</p>
+            }
+            else
+            {
+                <p role="status">Bu müşterinin açık borcu kalmamış.</p>
+            }
+        </div>
+        <footer class="modal-footer">
+            @if (error is not null)
+            {
+                <button type="button" class="button secondary" @onclick="Load">Yeniden dene</button>
+            }
+            <button type="button" class="button" disabled="@tracking" @onclick="() => Closed.InvokeAsync()">Kapat</button>
+        </footer>
+    }
+    <section class="modal-body" aria-label="WhatsApp hatırlatma geçmişi">
+        <h3>WhatsApp hatırlatma geçmişi</h3>
+        @if (historyError is not null)
+        {
+            <p class="form-error" role="alert">@historyError</p>
+            <button type="button" class="button secondary" disabled="@tracking" @onclick="RetryTracking">Yeniden dene</button>
+        }
+        @if (history is { } page)
+        {
+            @if (page.Entries.Count == 0) { <p class="muted small">Henüz hatırlatma işlemi kaydedilmedi.</p> }
+            @foreach (var attempt in page.Entries)
+            {
+                <article @key="attempt.Id" class="receipt-line">
+                    <h4>@attempt.ActorName</h4>
+                    <dl class="details-list">
+                        <div><dt>WhatsApp açma isteği</dt><dd>@(attempt.OpenRequestedAtUtc is { } opened ? Timestamp(opened) : "Kayıt yok")</dd></div>
+                        <div><dt>Kullanıcı gönderim beyanı</dt><dd>@(attempt.UserReportedSentAtUtc is { } sent ? Timestamp(sent) : "Beyan yok")</dd></div>
+                        <div><dt>Sağlayıcı teslim durumu</dt><dd>@(attempt.ProviderDeliveryStatus == "Unavailable" ? "Teslim bilgisi yok" : attempt.ProviderDeliveryStatus)</dd></div>
+                    </dl>
+                    @if (attempt.CanReportSent)
+                    {
+                        <button type="button" class="button secondary customer-work-entry" disabled="@TrackingDisabled"
+                                @onclick='() => Record(attempt.Id, "UserReportedSent")'>Gönderdim</button>
+                    }
+                </article>
+            }
+            @if (page.Offset > 0 || page.HasMore)
+            {
+                <div class="statement-pagination">
+                    <button type="button" class="button secondary" disabled="@(tracking || page.Offset == 0)"
+                            @onclick="() => ShowHistory(Math.Max(0, page.Offset - page.Limit))">Önceki kayıtlar</button>
+                    <button type="button" class="button secondary" disabled="@(tracking || !page.HasMore)"
+                            @onclick="() => ShowHistory(page.Offset + page.Limit)">Sonraki kayıtlar</button>
+                </div>
+            }
+            @if (result?.Message is not null)
+            {
+                <button type="button" class="button secondary customer-work-entry" disabled="@TrackingDisabled"
+                        @onclick="ReportWithoutOpening">Ayrı gönderim beyanı ekle</button>
+            }
+        }
+    </section>
+    @if (HistoryOnly)
+    {
+        <footer class="modal-footer">
+            <button type="button" class="button" disabled="@tracking" @onclick="() => Closed.InvokeAsync()">Kapat</button>
+        </footer>
+    }
+</UiDialog>
+
+@code {
+    [Parameter] public Guid TenantId { get; set; }
+    [Parameter] public Guid CustomerId { get; set; }
+    [Parameter] public string CustomerName { get; set; } = "";
+    [Parameter] public bool HistoryOnly { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private CustomerDebtReminderInfo? result;
+    private string message = "";
+    private string? error;
+    private CustomerReminderAttemptPageInfo? history;
+    private string? historyError;
+    private (Guid Id, string Activity)? pending;
+    private bool tracking;
+    private bool loading, toolsReady, disposed;
+    private bool TrackingDisabled => tracking || pending.HasValue;
+    private bool CanShare => toolsReady && !TrackingDisabled && !string.IsNullOrWhiteSpace(message) && message.Length <= 4000;
+    private string Root => $"api/v1/tenants/{TenantId}/parties/{CustomerId}/collection-work";
+
+    protected override Task OnInitializedAsync() => HistoryOnly ? ShowHistory(0) : Task.WhenAll(Load(), ShowHistory(0));
+
+    private async Task Load()
+    {
+        if (disposed || loading) return;
+        var token = lifetime.Token;
+        loading = true;
+        toolsReady = false;
+        result = null;
+        error = null;
+        message = "";
+        try
+        {
+            var data = await Api.GetAsync<CustomerDebtReminderInfo>($"{Root}/reminder", token);
+            if (!disposed)
+            {
+                result = data;
+                message = data.Message ?? "";
+            }
+        }
+        catch (ApiException ex)
+        {
+            if (!disposed) error = ex.Message;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+
+    private Task RecordOpen(Guid id) => Record(id, "WhatsAppOpenRequested");
+    private Task ReportWithoutOpening() => Record(Guid.NewGuid(), "UserReportedSent");
+    private Task RetryTracking() => pending is { } entry ? Record(entry.Id, entry.Activity) : ShowHistory(history?.Offset ?? 0);
+
+    private async Task ShowHistory(int offset)
+    {
+        if (disposed) return;
+        historyError = null;
+        var token = lifetime.Token;
+        try
+        {
+            var page = await Api.GetAsync<CustomerReminderAttemptPageInfo>($"{Root}/reminder-attempts?offset={offset}", token);
+            if (!disposed) history = page;
+        }
+        catch (ApiException ex) { if (!disposed) historyError = ex.Message; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private async Task Record(Guid id, string activity)
+    {
+        if (tracking || disposed) return;
+        tracking = true;
+        historyError = null;
+        pending = (id, activity);
+        var token = lifetime.Token;
+        try
+        {
+            await Api.PutAsync<CustomerReminderAttemptInfo>($"{Root}/reminder-attempts/{id}", new { activity }, token);
+            pending = null;
+            await ShowHistory(0);
+        }
+        catch (ApiException ex)
+        {
+            if ((int)ex.Status is >= 400 and < 500) pending = null;
+            if (!disposed) historyError = ex.Message;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { tracking = false; }
+    }
+    public void Dispose()
+    {
+        disposed = true;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}
